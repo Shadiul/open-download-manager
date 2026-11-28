@@ -61,6 +61,9 @@ public sealed class AppSettings
 
     /// <summary>The welcome window has been seen (it offers to add the extension to each browser).</summary>
     public bool WelcomeDone { get; set; }
+
+    /// <summary>Folders picked in the new-download window, newest first (at most five).</summary>
+    public List<string> RecentFolders { get; set; } = [];
     public bool SortDescending { get; set; }
 
     private static string FilePath => Path.Combine(AppPaths.DataDir, "app-settings.json");
