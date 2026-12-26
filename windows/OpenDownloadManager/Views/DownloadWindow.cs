@@ -22,7 +22,9 @@ namespace OpenDownloadManager.Views;
 /// </summary>
 public sealed partial class DownloadWindow : Window
 {
+    /// <summary>In view pixels; on screen it grows with the display's scale.</summary>
     private const int WindowWidth = 520;
+    private double _scale;
 
     /// <summary>The spacing rhythm: between sections, and inside a section.</summary>
     private const double Section = 16, Inner = 6;
@@ -181,10 +183,21 @@ public sealed partial class DownloadWindow : Window
         var root = new Grid { VerticalAlignment = VerticalAlignment.Top, Children = { body, BuildEnd() } };
         root.KeyDown += OnKey;
         Content = root;
-        root.Loaded += (_, _) => FitHeight();
+        root.Loaded += (_, _) =>
+        {
+            // Moved to a display with another scale, or the display's scale changed.
+            root.XamlRoot.Changed += (_, _) =>
+            {
+                if (!SetScale(root.XamlRoot.RasterizationScale)) return;
+                FitHeight();
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
+            };
+            SetScale(root.XamlRoot.RasterizationScale);
+            FitHeight();
+        };
 
         AppWindow.SetIcon(AppPaths.IconPath);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(WindowWidth, 400));
+        SetScale(WindowScale.Of(this));
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
             p.IsResizable = false;
@@ -515,6 +528,15 @@ public sealed partial class DownloadWindow : Window
     }
 
     // ----- more details -----
+
+    /// <summary>Gives the window its width at this scale; FitHeight then sets the height. False if it had it already.</summary>
+    private bool SetScale(double scale)
+    {
+        if (scale <= 0 || Math.Abs(scale - _scale) < 0.001) return false;
+        _scale = scale;
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(WindowScale.Pixels(WindowWidth, scale), WindowScale.Pixels(400, scale)));
+        return true;
+    }
 
     /// <summary>Makes the window exactly as tall as its content.</summary>
     private void FitHeight()

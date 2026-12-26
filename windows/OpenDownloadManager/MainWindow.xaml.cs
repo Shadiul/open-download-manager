@@ -43,15 +43,11 @@ public sealed partial class MainWindow : Window
         if (AppPaths.IsDev) Title = AppTitle.Text = AppPaths.AppName;
         // The title bar shows the icon chosen in Settings (the window's own icon follows in ViewSettings).
         ShowLogo();
-        AppLogo.Loaded += (_, _) => { ShowLogo(); AppLogo.XamlRoot.Changed += (_, _) => ShowLogo(); };
+        AppLogo.Loaded += (_, _) => { ShowLogo(); AppLogo.XamlRoot.Changed += (_, _) => { ShowLogo(); SetMinimumSize(); }; };
         ViewSettings.Current.PropertyChanged += OnAppIconChanged;
         Closed += (_, _) => ViewSettings.Current.PropertyChanged -= OnAppIconChanged;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 700));
-        if (AppWindow.Presenter is OverlappedPresenter p)
-        {
-            p.PreferredMinimumWidth = 720;
-            p.PreferredMinimumHeight = 460;
-        }
+        SetStartSize();
+        SetMinimumSize();
 
         ViewModel.PropertyChanged += (_, e) =>
         {
@@ -64,6 +60,32 @@ public sealed partial class MainWindow : Window
         ViewSettings.Current.Track(this);
         Appearance.Track(this);
         ShowSortArrows();
+    }
+
+    /// <summary>1100 x 700 view pixels at the display's scale, or what fits on the screen, all of it in view.</summary>
+    private void SetStartSize()
+    {
+        var scale = WindowScale.Of(this);
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+        var width = Math.Min(WindowScale.Pixels(1100, scale), area.Width);
+        var height = Math.Min(WindowScale.Pixels(700, scale), area.Height);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
+        var at = AppWindow.Position;
+        var x = Math.Clamp(at.X, area.X, area.X + area.Width - width);
+        var y = Math.Clamp(at.Y, area.Y, area.Y + area.Height - height);
+        if (x != at.X || y != at.Y) AppWindow.Move(new Windows.Graphics.PointInt32(x, y));
+    }
+
+    private double _minimumScale;
+
+    /// <summary>The smallest size the list still works at, 720 x 460 view pixels, at the display's scale.</summary>
+    private void SetMinimumSize()
+    {
+        var scale = WindowScale.Of(this);
+        if (scale == _minimumScale || AppWindow.Presenter is not OverlappedPresenter p) return;
+        _minimumScale = scale;
+        p.PreferredMinimumWidth = WindowScale.Pixels(720, scale);
+        p.PreferredMinimumHeight = WindowScale.Pixels(460, scale);
     }
 
     // The chosen icon, full colour without its tile, sharp at the window's scale (as in the tool windows).

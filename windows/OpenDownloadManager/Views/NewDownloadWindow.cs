@@ -355,6 +355,8 @@ public sealed class NewDownloadWindow : ToolWindow
             Padding = new Thickness(10, 0, 10, 1),
             CornerRadius = new CornerRadius(15),
         };
+        // The content is icons and text, which screen readers don't read as the button's name.
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, !menu ? label : on ? $"{label}, recent folders" : "Recent folders");
         if (on)
         {
             chip.BorderBrush = ThemeColors.Brush(() => ThemeColors.Accent, "accent");
