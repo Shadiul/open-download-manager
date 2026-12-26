@@ -53,8 +53,6 @@ public sealed partial class DownloadWindow
 
     private static bool Motion => ViewSettings.Current.Animation != "off" && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
 
-    private static readonly FontFamily Display = new("Segoe UI Variable Display");
-
     private UIElement BuildEnd()
     {
         // ----- the outcome: a 24 px badge, the title and one line under it -----
@@ -68,7 +66,7 @@ public sealed partial class DownloadWindow
             Style = ThemedStyles.Get("Path", null, ("Stroke", "TextOnAccentFillColorPrimaryBrush")),
         };
         _badge = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center, Children = { _badgeDisc, _badgeMark } };
-        _endTitle = new TextBlock { FontFamily = Display, FontSize = 20, LineHeight = 28, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        _endTitle = new TextBlock { FontSize = 20, LineHeight = 28, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
         _endSub = new TextBlock { Style = TextStyle(false, true), TextWrapping = TextWrapping.Wrap };
         _endHint = new TextBlock { Style = TextStyle(true, true), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
         var head = new Grid { ColumnSpacing = 10 };
@@ -389,7 +387,7 @@ public sealed partial class DownloadWindow
 
     private string MiddleTrim(string path, double width)
     {
-        var probe = new TextBlock { Style = _folderValue.Style, FontSize = _folderValue.FontSize };
+        var probe = new TextBlock { Style = _folderValue.Style, FontSize = _folderValue.FontSize, FontFamily = _folderValue.FontFamily };
         bool Fits(string s)
         {
             probe.Text = s;
