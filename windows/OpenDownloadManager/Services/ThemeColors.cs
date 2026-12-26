@@ -32,25 +32,8 @@ public static class ThemeColors
     /// </summary>
     private static bool SystemIsDark => Ui.GetColorValue(UIColorType.Foreground).R > 128;
 
-    /// <summary>
-    /// Whether the taskbar and tray are light. That is Windows' own mode, which can differ from the
-    /// apps' mode (Settings, Personalization, Colors, Custom). A dark taskbar when the setting is missing.
-    /// </summary>
-    public static bool TaskbarIsLight
-    {
-        get
-        {
-            try
-            {
-                using var key = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
-                return key?.GetValue("SystemUsesLightTheme") is int v && v != 0;
-            }
-            catch { return false; }
-        }
-    }
-
-    /// <summary>Raised on the UI thread when Windows' colours change, the taskbar's mode included.</summary>
-    public static event Action? SystemColorsChanged;
+    /// <summary>Raised on the UI thread when the App icon choice changes.</summary>
+    public static event Action? IconChanged;
 
     private static Microsoft.UI.Dispatching.DispatcherQueue? _ui;
 
@@ -62,7 +45,6 @@ public static class ThemeColors
         {
             if (Appearance.CustomAccent is null) Appearance.ApplyAccent();
             else RaiseChanged();
-            SystemColorsChanged?.Invoke();
         });
     }
 
@@ -73,13 +55,13 @@ public static class ThemeColors
     }
 
     /// <summary>
-    /// The App icon choice changed: the tray icon (on SystemColorsChanged) and the tool windows'
-    /// title-bar glyphs (on Changed) are drawn again from AppPaths.TrayIconPath.
+    /// The App icon choice changed: the tray icon (on IconChanged) and the flyout's button (on Changed)
+    /// are drawn again from AppPaths.TrayIconPath.
     /// </summary>
     public static void RaiseIconChanged()
     {
         RaiseChanged();
-        SystemColorsChanged?.Invoke();
+        IconChanged?.Invoke();
     }
 
     /// <summary>The accent's shades: the user's pick, or Windows' own.</summary>

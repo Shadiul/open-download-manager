@@ -243,8 +243,8 @@ public partial class App : Application
                     break;
             }
         });
-        // The glyph is one colour, so it follows the taskbar when Windows switches between light and dark.
-        ThemeColors.SystemColorsChanged += () => { if (_tray is not null) _tray.IconSource = TrayIcon(); };
+        // Another App icon choice in Settings changes the tray icon too.
+        ThemeColors.IconChanged += () => { if (_tray is not null) _tray.IconSource = TrayIcon(); };
     }
 
     private long _lastToggle;
@@ -336,7 +336,7 @@ public partial class App : Application
     [DllImport("shell32.dll")] private static extern int Shell_NotifyIconGetRect(ref NOTIFYICONIDENTIFIER id, out RECT rect);
     [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT p);
 
-    private static BitmapImage TrayIcon() => new(new Uri(AppPaths.TrayIconPath(ThemeColors.TaskbarIsLight)));
+    private static BitmapImage TrayIcon() => new(new Uri(AppPaths.TrayIconPath));
 
     public void UpdateTrayTooltip(string text)
     {

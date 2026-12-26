@@ -1,6 +1,5 @@
 ﻿# Renders the app icon from its SVG artwork into every size the project uses:
 #   Windows app:  windows/OpenDownloadManager/Assets/app.ico (16 to 256) and app.png (256)
-#                 windows/OpenDownloadManager/Assets/tray-light.ico and tray-dark.ico (16 to 48), tray-smoke-light/-dark.ico
 #   Extension:    extension/icons/16, 32, 48, 128 .png (the extension's own icon)
 #                 extension/icons/toolbar-light-16/32.png and toolbar-dark-16/32.png (toolbar button)
 #   README/macOS: scripts/icon/icon-master.png
@@ -9,8 +8,8 @@
 # icon-master.png ("Orbit") and icon-smoke-master.png ("Smoke") are the colour artwork from 40 px up;
 # icon-small-master.png and icon-smoke-small-master.png, the same without the tile, from 32 px down. All
 # four are artwork renders cut out by cutout-master.py, scaled down with Lanczos (Lanczos.cs).
-# mono-orbit.svg and mono-smoke.svg are the one-colour glyphs for the tray and the browser toolbar, rendered twice: a dark
-# glyph for light taskbars and toolbars ("light"), a white one for dark ones ("dark").
+# mono-orbit.svg is the one-colour glyph for the browser toolbar, rendered twice: a dark glyph for light
+# toolbars ("light"), a white one for dark ones ("dark"). tray.ps1 draws the tray icons.
 # All are rasterised by headless Microsoft Edge (or Chrome) on a transparent background, large,
 # then scaled down with high-quality resampling.
 #
@@ -100,24 +99,17 @@ foreach ($s in $icoSizes) { Save-Colour $(if ($s -le 32) { $smokeSmall } else { 
 Copy-Item (Join-Path $out 'win-smoke-256.png') (Join-Path $assets 'app-smoke.png') -Force
 Write-Ico (Join-Path $assets 'app-smoke.ico') $icoSizes 'win-smoke'
 
-# ---- the one-colour icon: the tray and the browser toolbar, one set per theme ----
-# mono-orbit.svg makes tray-light/-dark.ico and the toolbar icons; mono-smoke.svg tray-smoke-light/-dark.ico
-# (both traced by trace-mono.py).
-foreach ($glyph in @(@('mono-orbit.svg', ''), @('mono-smoke.svg', 'smoke-'))) {
-$mono = Get-Content (Join-Path $PSScriptRoot $glyph[0]) -Raw
+# ---- the one-colour icon: the browser toolbar, one set per theme ----
+# From mono-orbit.svg (traced by trace-mono.py).
+$mono = Get-Content (Join-Path $PSScriptRoot 'mono-orbit.svg') -Raw
 foreach ($theme in @(@('light', '#1A1A1A'), @('dark', '#FFFFFF'))) {
-    $name = $glyph[1] + $theme[0]
+    $name = $theme[0]
     $svg = Join-Path $out "icon-mono-$name.svg"
     Set-Content $svg ($mono -replace '#000000', $theme[1]) -Encoding utf8
     $big = Join-Path $out "icon-mono-$name-512.png"
     Render-Svg $svg 512 $big
-    # Tray: 16 px at 100% scale up to 32 at 200%, and 40/48 for 250/300%.
-    $traySizes = 16, 20, 24, 32, 40, 48
-    foreach ($s in $traySizes) { Save-Size $big $s (Join-Path $out "tray-$name-$s.png") }
-    Write-Ico (Join-Path $assets "tray-$name.ico") $traySizes "tray-$name"
-    if (-not $glyph[1]) { foreach ($s in 16, 32) { Save-Size $big $s (Join-Path $extIcons "toolbar-$name-$s.png") } }
-}
+    foreach ($s in 16, 32) { Save-Size $big $s (Join-Path $extIcons "toolbar-$name-$s.png") }
 }
 
 Remove-Item $profile -Recurse -Force -ErrorAction SilentlyContinue
-Write-Host "Icons written: app.ico, app.png, app-smoke.ico, app-smoke.png, tray-light.ico, tray-dark.ico, tray-smoke-light.ico, tray-smoke-dark.ico, extension\icons"
+Write-Host "Icons written: app.ico, app.png, app-smoke.ico, app-smoke.png, extension\icons"

@@ -169,9 +169,9 @@ public sealed class TrayFlyout : Window
         AfterDownload.QueueActionChanged += value => DispatcherQueue.TryEnqueue(() => ShowQueueAction(value));
         var settings = IconButton("", "Settings", () => { Close(); App.Current?.ShowSettings(); });
         var open = IconButton("", "Open Open Download Manager", () => { Close(); App.Current?.ShowWindow(); });
-        // The app's own one-colour glyph (the tray icon), dark on the light flyout and white on the dark one.
+        // The app's own two-tone glyph (the tray icon), which shows on the light and the dark flyout.
         var openGlyph = new Microsoft.UI.Xaml.Controls.Image { Width = 16, Height = 16 };
-        void ShowOpenGlyph() => openGlyph.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(AppPaths.TrayIconPath(lightTaskbar: !ThemeColors.IsDark))) { DecodePixelWidth = 32 };
+        void ShowOpenGlyph() => openGlyph.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(AppPaths.TrayIconPath)) { DecodePixelWidth = 32 };
         ShowOpenGlyph();
         ThemeColors.Changed += ShowOpenGlyph;
         open.Content = openGlyph;

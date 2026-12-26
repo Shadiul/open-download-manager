@@ -72,11 +72,11 @@ public static class AppPaths
         Path.Combine(AppDir, "Assets", icon == "smoke" ? $"app-smoke.{extension}" : $"app.{extension}");
 
     /// <summary>
-    /// The one-colour glyph of the chosen icon, for the tray and the tool windows' title bars: a dark
-    /// glyph for a light taskbar, a white one for a dark taskbar.
+    /// The chosen icon in two grays, silver and slate, for the tray and the flyout's button. It shows
+    /// on both a light and a dark taskbar.
     /// </summary>
-    public static string TrayIconPath(bool lightTaskbar) =>
-        Path.Combine(AppDir, "Assets", $"tray{(AppIcon == "smoke" ? "-smoke" : "")}-{(lightTaskbar ? "light" : "dark")}.ico");
+    public static string TrayIconPath =>
+        Path.Combine(AppDir, "Assets", AppIcon == "smoke" ? "tray-smoke.ico" : "tray.ico");
 
     /// <summary>The user's Downloads folder, wherever they moved it.</summary>
     public static string DownloadsDir { get; } = Profile is null ? KnownDownloads() : Path.Combine(DataDir, "Downloads");
