@@ -114,13 +114,13 @@ and folder. The change applies when it finishes.
   mirror for files served from many.
 - A queue with a limit on parallel downloads, a daily time window, and sleep or shut down when
   everything is done. Speed limits overall and per download, in KB/s or MB/s.
-- A progress window per download, after the Windows file-copy dialog: a live speed graph and each
-  connection's part of the file.
+- A progress window per download, after the Windows file-copy dialog: a plain progress bar, a live
+  speed graph under **More details**, and a table of the chunks with each one's progress and speed.
 
 <p align="center">
-  <img src="docs/screenshots/progress-light.png" width="440" alt="The progress window: percentage, speed graph, time and size remaining">
+  <img src="docs/screenshots/progress-light.png" width="440" alt="The progress window with details open: percentage, speed graph, name, time and size remaining">
   &nbsp;
-  <img src="docs/screenshots/progress-details-dark.png" width="440" alt="The progress window in dark theme with details open: each of eight connections and its part of the file">
+  <img src="docs/screenshots/progress-details-dark.png" width="440" alt="The progress window in dark theme with the chunks open: how much of each of eight chunks has arrived, its percentage and its speed">
 </p>
 
 ### Everything at a glance in the tray
