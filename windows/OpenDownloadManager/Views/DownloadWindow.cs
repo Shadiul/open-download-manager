@@ -37,7 +37,7 @@ public sealed partial class DownloadWindow : Window
     private readonly DispatcherQueueTimer _timer;
 
     private readonly TextBlock _route = Text(caption: true, secondary: true);
-    private readonly TextBlock _headline = new() { FontSize = 16, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _headline = new() { FontSize = DialogText.TitleSize, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
     private readonly Button _pause = IconButton(PauseGlyph, 9, "Pause");
     private readonly Button _cancel = IconButton("\uE711", 11, "Cancel download");
     /// <summary>The simple view's progress; "More details" shows the graph in its place.</summary>
@@ -320,16 +320,9 @@ public sealed partial class DownloadWindow : Window
     private static Style DividerStyle => ThemedStyles.Get("Border", null, ("BorderBrush", "DividerStrokeColorDefaultBrush"));
 
     /// <summary>The copy dialog's font; the rest of the app uses Segoe UI Variable. Set on each text, as their styles name a font.</summary>
-    private static readonly FontFamily CopyFont = new("Segoe UI");
+    private static readonly FontFamily CopyFont = DialogText.Font;
 
-    private static TextBlock Text(bool caption = false, bool secondary = false, string text = "") => new()
-    {
-        Text = text,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-        TextWrapping = TextWrapping.NoWrap,
-        FontFamily = CopyFont,
-        Style = TextStyle(caption, secondary),
-    };
+    private static TextBlock Text(bool caption = false, bool secondary = false, string text = "") => DialogText.Text(caption, secondary, text);
 
     private const double IconButtonSize = 28;
     private const string PauseGlyph = "\uF8AE", ResumeGlyph = "\uF5B0";

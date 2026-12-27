@@ -27,6 +27,9 @@ public sealed partial class DownloadWindow
     /// <summary>Where the file name starts in the card: padding, icon, gap. The rows' values line up with it.</summary>
     private const double ValueColumn = 12 + 48 + 16;
 
+    /// <summary>The badge's size: centred on the title and the line under it, 28 + 20 px.</summary>
+    private const double BadgeSize = 32;
+
     private StackPanel _endBody = null!;
     private StackPanel _endRest = null!;
     private Grid _badge = null!;
@@ -58,26 +61,31 @@ public sealed partial class DownloadWindow
 
     private UIElement BuildEnd()
     {
-        // ----- the outcome: a 24 px badge, the title and one line under it -----
-        _badgeDisc = new Ellipse { Width = 24, Height = 24 };
+        // ----- the outcome: a badge, the title and one line under it -----
+        _badgeDisc = new Ellipse { Width = BadgeSize, Height = BadgeSize };
         _badgeMark = new Microsoft.UI.Xaml.Shapes.Path
         {
-            StrokeThickness = 2,
+            // As large as the disc, so its points are the disc's.
+            Width = BadgeSize,
+            Height = BadgeSize,
+            StrokeThickness = 2.5,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
             Style = ThemedStyles.Get("Path", null, ("Stroke", "TextOnAccentFillColorPrimaryBrush")),
         };
-        _badge = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center, Children = { _badgeDisc, _badgeMark } };
-        _endTitle = new TextBlock { FontSize = 20, LineHeight = 28, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        // The letters sit 2 px below the middle of their lines, and the badge is centred on the letters.
+        _badge = new Grid { Width = BadgeSize, Height = BadgeSize, Margin = new Thickness(0, 4, 0, 0), VerticalAlignment = VerticalAlignment.Center, Children = { _badgeDisc, _badgeMark } };
+        _endTitle = new TextBlock { FontSize = DialogText.OutcomeSize, LineHeight = 28, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         _endSub = new TextBlock { Style = TextStyle(false, true), TextWrapping = TextWrapping.Wrap };
         _endHint = new TextBlock { Style = TextStyle(true, true), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-        var head = new Grid { ColumnSpacing = 10 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        var head = new Grid { ColumnSpacing = 12 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(BadgeSize) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRowSpan(_badge, 2);
         head.Children.Add(_badge);
         Grid.SetColumn(_endTitle, 1);
         head.Children.Add(_endTitle);
@@ -91,7 +99,7 @@ public sealed partial class DownloadWindow
         // ----- the file: icon, name, type and size; double-click opens, drag copies it out -----
         _fileImage = new Image { Width = 48, Height = 48, Stretch = Stretch.Uniform };
         _fileGlyph = new FontIcon { FontSize = 32, Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorSecondaryBrush")) };
-        _fileName = new TextBlock { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Style = TextStyle(false, false) };
+        _fileName = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, Style = TextStyle(false, false) };
         _fileMeta = Text(caption: true, secondary: true);
         var card = new Grid { ColumnSpacing = 16 };
         card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
@@ -329,7 +337,7 @@ public sealed partial class DownloadWindow
         // The badge springs in while its mark draws, then the rest rises into place.
         var visual = ElementCompositionPreview.GetElementVisual(_badge);
         var compositor = visual.Compositor;
-        visual.CenterPoint = new System.Numerics.Vector3(12, 12, 0);
+        visual.CenterPoint = new System.Numerics.Vector3((float)BadgeSize / 2, (float)BadgeSize / 2, 0);
         var grow = compositor.CreateSpringVector3Animation();
         grow.InitialValue = new System.Numerics.Vector3(0.4f, 0.4f, 1);
         grow.FinalValue = new System.Numerics.Vector3(1, 1, 1);
@@ -367,7 +375,9 @@ public sealed partial class DownloadWindow
         rise.DelayBehavior = fade.DelayBehavior;
         rise.Duration = fade.Duration;
         rest.StartAnimation("Opacity", fade);
-        rest.StartAnimation("Offset", rise);
+        // Translation adds to the place the layout gives; Offset would replace it and end on top of the title.
+        ElementCompositionPreview.SetIsTranslationEnabled(_endRest, true);
+        rest.StartAnimation("Translation", rise);
     }
 
     /// <summary>A green disc with a check when done, a red one with a cross when failed.</summary>
@@ -383,11 +393,12 @@ public sealed partial class DownloadWindow
             for (var k = 1; k < points.Length; k++) f.Segments.Add(new LineSegment { Point = points[k] });
             return f;
         }
-        if (done) figures.Add(Line(new(7, 12.4), new(10.3, 15.6), new(17, 8.8)));
+        // The drawn mark is centred on the disc: its outermost points are equally far from the middle (16, 16).
+        if (done) figures.Add(Line(new(9.5, 16.3), new(13.8, 20.5), new(22.5, 11.5)));
         else
         {
-            figures.Add(Line(new(8.5, 8.5), new(15.5, 15.5)));
-            figures.Add(Line(new(15.5, 8.5), new(8.5, 15.5)));
+            figures.Add(Line(new(11.2, 11.2), new(20.8, 20.8)));
+            figures.Add(Line(new(20.8, 11.2), new(11.2, 20.8)));
         }
         _badgeMark.Data = new PathGeometry { Figures = figures };
     }
@@ -410,28 +421,7 @@ public sealed partial class DownloadWindow
         if (_folderValue is null) return;
         var path = _item.SaveDir ?? "";
         var width = _folderButton.ActualWidth - _folderButton.Padding.Left - _folderButton.Padding.Right;
-        _folderValue.Text = width > 0 ? MiddleTrim(path, width) : path;
-    }
-
-    private string MiddleTrim(string path, double width)
-    {
-        var probe = new TextBlock { Style = _folderValue.Style, FontSize = _folderValue.FontSize, FontFamily = _folderValue.FontFamily };
-        bool Fits(string s)
-        {
-            probe.Text = s;
-            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            return probe.DesiredSize.Width <= width;
-        }
-        if (Fits(path)) return path;
-        var parts = path.TrimEnd('\\').Split('\\');
-        if (parts.Length < 2) return path;
-        var last = parts[^1];
-        for (var keep = parts.Length - 2; keep >= 1; keep--)
-        {
-            var s = string.Join('\\', parts[..keep]) + "\\…\\" + last;
-            if (Fits(s)) return s;
-        }
-        return "…\\" + last;
+        _folderValue.Text = width > 0 ? DialogText.Shorten(path, width, _folderValue) : path;
     }
 
     private void OnExtractChanged(string archive, string? folder, bool ok)

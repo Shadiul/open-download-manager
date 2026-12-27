@@ -20,8 +20,19 @@ public sealed partial class FolderChoice : StackPanel
     private readonly string _baseFolder;
     private readonly bool _categoryFolders;
     private readonly Func<string> _category;
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
+    private readonly WrapRow _chips = new();
     private readonly TextBox _path;
+    /// <summary>The path as it reads while it is not being edited: shortened in the middle when it is too long.</summary>
+    private readonly TextBlock _shown = DialogText.Text(caption: true, secondary: true);
+    private readonly TextBlock _problem = new()
+    {
+        FontFamily = DialogText.Font,
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(6, 0, 4, 4),
+        Visibility = Visibility.Collapsed,
+        Style = ThemedStyles.Get("TextBlock", "CaptionTextBlockStyle", ("Foreground", "SystemFillColorCriticalBrush")),
+    };
+    private bool _editing;
 
     /// <summary>The folder was changed, by the user or by the window.</summary>
     public event Action? Changed;
@@ -38,29 +49,51 @@ public sealed partial class FolderChoice : StackPanel
         _path = new TextBox
         {
             FontSize = 12,
-            Padding = new Thickness(6, 4, 6, 4),
-            Margin = new Thickness(-7, 0, 0, 0),
+            FontFamily = DialogText.Font,
+            Padding = new Thickness(5, 6, 5, 4),
             MinHeight = 28,
             VerticalAlignment = VerticalAlignment.Center,
             IsSpellCheckEnabled = false,
             Text = DefaultFor(category()),
-            Style = ThemedStyles.Get("TextBox", "DefaultTextBoxStyle", ("Foreground", "TextFillColorSecondaryBrush")),
         };
+        // The box's own text shows only while it is edited; until then the shortened one lies over it.
+        _path.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _path.Resources["TextControlForegroundPointerOver"] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _shown.IsHitTestVisible = false;
+        _shown.Margin = new Thickness(6, 0, 6, 0);
+        _shown.VerticalAlignment = VerticalAlignment.Center;
+        _shown.TextTrimming = TextTrimming.None;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(_shown, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
+        _path.GotFocus += (_, _) => { _editing = true; ShowPath(); };
+        _path.LostFocus += (_, _) => { _editing = false; ShowPath(); };
+        _path.SizeChanged += (_, _) => ShowPath();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_path, "Folder");
         foreach (var key in new[] { "TextControlBackground", "TextControlBorderBrush", "TextControlBorderBrushPointerOver" })
             _path.Resources[key] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        _path.TextChanged += (_, _) => { ShowChips(); Changed?.Invoke(); };
-        var browse = new Button { Content = "Browse…", MinHeight = 28, Padding = new Thickness(11, 3, 11, 4), VerticalAlignment = VerticalAlignment.Center };
+        _path.TextChanged += (_, _) => { ShowChips(); ShowPath(); Changed?.Invoke(); };
+        var browse = new Button { Content = "Browse…", FontFamily = DialogText.Font, VerticalAlignment = VerticalAlignment.Center };
         browse.Click += async (_, _) => await PickFolder();
-        var pathRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 8, 0, 0) };
+        var pathRow = new Grid { ColumnSpacing = 8 };
         pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         pathRow.Children.Add(_path);
+        pathRow.Children.Add(_shown);
         Grid.SetColumn(browse, 1);
         pathRow.Children.Add(browse);
-        Children.Add(new TextBlock { Text = "Save in", Margin = new Thickness(0, 0, 0, 6), Style = ThemedStyles.Text(caption: true, secondary: true) });
+        var saveIn = DialogText.Text(caption: true, secondary: true, text: "Save in");
+        saveIn.Margin = new Thickness(0, 0, 0, 6);
+        Children.Add(saveIn);
         Children.Add(_chips);
-        Children.Add(pathRow);
+        // The recessed fill, as on the progress window's chunks: a quiet place for the path.
+        Children.Add(new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            BorderThickness = new Thickness(1),
+            Padding = new Thickness(8),
+            Margin = new Thickness(0, 10, 0, 0),
+            Style = ThemedStyles.Card(secondary: true),
+            Child = new StackPanel { Children = { pathRow, _problem } },
+        });
         ShowChips();
         ThemeColors.Changed += ShowChips;
         window.Closed += (_, _) => ThemeColors.Changed -= ShowChips;
@@ -75,7 +108,25 @@ public sealed partial class FolderChoice : StackPanel
             // Not left to TextChanged: a change made before the window is on screen may not raise it, and the
             // category button would keep the category from before the file's name was known.
             ShowChips();
+            ShowPath();
         }
+    }
+
+    private void ShowPath()
+    {
+        _shown.Visibility = _editing ? Visibility.Collapsed : Visibility.Visible;
+        var width = _path.ActualWidth - 12;
+        _shown.Text = width > 0 ? DialogText.Shorten(Folder, width, _shown) : Folder;
+        ToolTipService.SetToolTip(_path, Folder);
+    }
+
+    /// <summary>Says under the path what is wrong with it; null takes it away. True if that changed anything.</summary>
+    public bool ShowProblem(string? text)
+    {
+        if ((text ?? "") == _problem.Text) return false;
+        _problem.Text = text ?? "";
+        _problem.Visibility = text is null ? Visibility.Collapsed : Visibility.Visible;
+        return true;
     }
 
     /// <summary>What is wrong with the folder, or null.</summary>
@@ -145,7 +196,7 @@ public sealed partial class FolderChoice : StackPanel
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock { Text = label, FontSize = 12, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = label, FontSize = 14, FontFamily = DialogText.Font, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
         if (on)
             content.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeColors.Brush(() => ThemeColors.AccentText, "accentText") });
         if (menu)
@@ -153,9 +204,8 @@ public sealed partial class FolderChoice : StackPanel
         var chip = new Button
         {
             Content = content,
-            Height = 30,
+            MinHeight = 32,
             Padding = new Thickness(10, 0, 10, 1),
-            CornerRadius = new CornerRadius(15),
         };
         // The content is icons and text, which screen readers don't read as the button's name.
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, !menu ? label : on ? $"{label}, recent folders" : "Recent folders");

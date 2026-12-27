@@ -67,12 +67,27 @@ public static class FileIcons
             var image = new BitmapImage();
             using var stream = new MemoryStream(png).AsRandomAccessStream();
             await image.SetSourceAsync(stream);
+            Edges.AddOrUpdate(image, EdgeOf(png));
             return image;
         }
         catch
         {
             return null;
         }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, object> Edges = [];
+
+    /// <summary>How much of an icon's width is empty on its left, 0 to 1.</summary>
+    public static double LeftEdge(ImageSource icon) => Edges.TryGetValue(icon, out var edge) ? (double)edge : 0;
+
+    private static object EdgeOf(byte[] png)
+    {
+        using var bitmap = new System.Drawing.Bitmap(new MemoryStream(png));
+        for (var x = 0; x < bitmap.Width; x++)
+            for (var y = 0; y < bitmap.Height; y++)
+                if (bitmap.GetPixel(x, y).A > 96) return (double)x / bitmap.Width;
+        return 0.0;
     }
 
     /// <summary>The type's name as Explorer shows it ("Application", "PDF Document"), or null.</summary>

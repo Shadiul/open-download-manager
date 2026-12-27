@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
@@ -37,19 +36,20 @@ public sealed class NewTorrentWindow : ToolWindow
     private string _name;
     private bool _folder;
 
-    private readonly TextBlock _title = new() { FontSize = 18, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Style = ThemedStyles.Text() };
-    private readonly TextBlock _meta = new() { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Style = ThemedStyles.Text(caption: true, secondary: true) };
+    private readonly TextBlock _title = DialogText.Text();
+    private readonly TextBlock _meta = DialogText.Text(caption: true, secondary: true);
     private readonly Image _icon = new() { Width = 48, Height = 48, Stretch = Stretch.Uniform };
+    private readonly Grid _head;
     private readonly StackPanel _notice;
     private readonly StackPanel _loading;
     private readonly StackPanel _list = new() { Margin = new Thickness(0, 16, 0, 0) };
-    private readonly CheckBox _all = new() { MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
-    private readonly TextBlock _chosen = new() { HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text(caption: true, secondary: true) };
+    private readonly CheckBox _all = new() { FontFamily = DialogText.Font, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+    private readonly TextBlock _chosen = new() { FontFamily = DialogText.Font, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text(caption: true, secondary: true) };
     private readonly ItemsRepeater _rows;
     private readonly FolderChoice _where;
-    private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false, Margin = new Thickness(0, 12, 0, 0) };
-    private readonly Button _main = new() { MinWidth = 88, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-    private readonly Button _later = new() { Content = "Later", MinWidth = 72 };
+    private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
+    private readonly Button _main = new() { FontFamily = DialogText.Font, MinWidth = 88, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+    private readonly Button _later = new() { Content = "Later", FontFamily = DialogText.Font, MinWidth = 72 };
     private bool _syncing, _closed, _adding;
 
     private enum Step { Notice, Loading, Failed, Files }
@@ -69,20 +69,19 @@ public sealed class NewTorrentWindow : ToolWindow
         var baseFolder = settings?["downloadDir"]?.GetValue<string>() is { Length: > 0 } dir ? dir : reply["defaultDownloadDir"]?.GetValue<string>() ?? AppPaths.DownloadsDir;
 
         // ----- the torrent: icon, name, how much is in it -----
-        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 2, Children = { _title, _meta } };
-        var head = new Grid { ColumnSpacing = 16, ColumnDefinitions = { new ColumnDefinition { Width = new GridLength(48) }, new ColumnDefinition() }, Children = { _icon, names } };
-        Grid.SetColumn(names, 1);
-        var card = new Border { CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(1), Padding = new Thickness(14), Style = ThemedStyles.Card(), Child = head };
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Spacing = 5, Children = { _title, _meta } };
+        _title.FontSize = DialogText.TitleSize;
+        _head = AskParts.Head(_icon, names);
 
         // ----- before the first torrent -----
-        static TextBlock Line(string text) => new() { Text = text, TextWrapping = TextWrapping.Wrap, Style = ThemedStyles.Text() };
+        static TextBlock Line(string text, bool secondary = true) => new() { Text = text, FontFamily = DialogText.Font, TextWrapping = TextWrapping.Wrap, Style = ThemedStyles.Text(secondary: secondary) };
         _notice = new StackPanel
         {
             Spacing = 8,
             Margin = new Thickness(0, 18, 0, 0),
             Children =
             {
-                new TextBlock { Text = "Before your first torrent", FontWeight = FontWeights.SemiBold, Style = ThemedStyles.Text() },
+                Line("Before your first torrent", secondary: false),
                 Line("Torrents share pieces of the file with other people, who can see your IP address."),
                 Line("Sharing goes on after the download finishes. You can turn that off in Settings \u203A Torrents."),
                 Line("Only download what you're allowed to share."),
@@ -102,10 +101,11 @@ public sealed class NewTorrentWindow : ToolWindow
                 {
                     Children =
                     {
-                        Line("Getting the file list\u2026"),
+                        Line("Getting the file list\u2026", secondary: false),
                         new TextBlock
                         {
                             Text = "It comes from other people who have this torrent, so it can take a minute or two.",
+                            FontFamily = DialogText.Font,
                             Visibility = Torrents.IsMagnet(source) ? Visibility.Visible : Visibility.Collapsed,
                             Style = ThemedStyles.Text(caption: true, secondary: true),
                         },
@@ -130,22 +130,23 @@ public sealed class NewTorrentWindow : ToolWindow
         {
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
-            Style = ThemedStyles.Card(),
+            Style = ThemedStyles.Card(secondary: true),
             Child = new ScrollViewer { MaxHeight = ListHeight, Padding = new Thickness(12, 2, 12, 2), Content = _rows },
         });
 
-        _where = new FolderChoice(this, baseFolder, settings?["categoryFolders"]?.GetValue<bool>() ?? true, () => Category) { Margin = new Thickness(0, 18, 0, 0) };
+        _where = new FolderChoice(this, baseFolder, settings?["categoryFolders"]?.GetValue<bool>() ?? true, () => Category) { Margin = new Thickness(0, 20, 0, 0) };
         _where.Changed += HideError;
 
         // ----- the answers -----
         ToolTipService.SetToolTip(_later, "Keep it in the list, paused");
-        var cancel = new Button { Content = "Cancel", MinWidth = 72 };
+        var cancel = new Button { Content = "Cancel", FontFamily = DialogText.Font, MinWidth = 72 };
         _main.Click += async (_, _) => await Main();
         _later.Click += async (_, _) => await Add(start: false);
         cancel.Click += (_, _) => Close();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 20, 0, 0), Children = { _main, _later, cancel } };
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _main, _later, cancel } };
 
-        var root = new StackPanel { Padding = new Thickness(24, 8, 24, 20), Children = { card, _notice, _loading, _list, _where, _error, buttons } };
+        var body = new StackPanel { Padding = new Thickness(24, 12, 24, 0), Children = { _head, _notice, _loading, _list, _where, _error } };
+        var root = new StackPanel { Children = { body, AskParts.Footer(buttons) } };
         // Enter gives the main answer, Esc is Cancel.
         root.KeyDown += async (_, e) =>
         {
@@ -251,7 +252,11 @@ public sealed class NewTorrentWindow : ToolWindow
         var known = _files.Count > 0;
         _meta.Text = !known ? "Torrent"
             : string.Join(" · ", new[] { "Torrent", _folder ? Count(_files.Count) : Category, Format.Bytes(_files.Sum(f => f.Size)) });
-        _icon.Source = _folder ? await FileIcons.FolderIcon() : await FileIcons.TypeIconAsync(known ? System.IO.Path.GetExtension(_name) : ".torrent", 48);
+        var icon = _folder ? await FileIcons.FolderIcon() : await FileIcons.TypeIconAsync(known ? System.IO.Path.GetExtension(_name) : ".torrent", 48);
+        // A later call may have answered first; its icon stays.
+        if (known != _files.Count > 0) return;
+        _icon.Source = icon;
+        AskParts.AlignIcon(_head, icon);
     }
 
     private static string Count(int files) => files == 1 ? "1 file" : $"{files} files";
@@ -276,7 +281,7 @@ public sealed class NewTorrentWindow : ToolWindow
     private async Task Add(bool start)
     {
         if (_adding || _step != Step.Files || !_main.IsEnabled) return;
-        if (_where.Problem is { } problem) { ShowError(problem); return; }
+        if (_where.Problem is { } problem) { _where.ShowProblem(problem); Fit(); return; }
         _adding = true;
         var reply = await _core.CallAsync(new
         {
@@ -302,13 +307,16 @@ public sealed class NewTorrentWindow : ToolWindow
     {
         _error.Message = message;
         _error.IsOpen = true;
+        _error.Visibility = Visibility.Visible;   // hidden when closed, or its margin stays
         Fit();
     }
 
     private void HideError()
     {
+        if (_where.ShowProblem(null)) Fit();
         if (!_error.IsOpen) return;
         _error.IsOpen = false;
+        _error.Visibility = Visibility.Collapsed;
         Fit();
     }
 
@@ -344,9 +352,10 @@ public sealed class NewTorrentWindow : ToolWindow
                 VerticalContentAlignment = VerticalAlignment.Center,
                 HorizontalAlignment = HorizontalAlignment.Stretch,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Content = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Style = ThemedStyles.Text() },
+                Content = DialogText.Text(),
             };
-            var size = new TextBlock { VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text(caption: true, secondary: true) };
+            var size = DialogText.Text(caption: true, secondary: true);
+            size.VerticalAlignment = VerticalAlignment.Center;
             Grid.SetColumn(size, 1);
             var row = new Grid
             {

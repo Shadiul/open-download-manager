@@ -1,5 +1,4 @@
 using System.Text.Json.Nodes;
-using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -13,7 +12,7 @@ using Windows.System;
 namespace OpenDownloadManager.Views;
 
 /// <summary>
-/// The window that pops up when the browser hands over a download: the file as a card with its
+/// The window that pops up when the browser hands over a download: the file with its
 /// name to edit (the extension stays), then where it goes, as folder chips and the path. It asks
 /// only "this file, this name, this folder?": the download already runs behind it, but the window
 /// never says so. Download confirms (a file that already finished moves to the choice), Later keeps
@@ -31,8 +30,9 @@ public sealed class NewDownloadWindow : ToolWindow
     private readonly TextBlock _meta;
     private readonly Image _icon = new() { Width = 48, Height = 48, Stretch = Stretch.Uniform };
     private readonly FontIcon _glyph = new() { FontSize = 32 };
+    private readonly Grid _head;
     private readonly FolderChoice _where;
-    private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false, Margin = new Thickness(0, 12, 0, 0) };
+    private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
     private readonly CheckBox _dontAsk;
 
     /// <summary>The extension shown as a locked chip; empty for videos and names without one.</summary>
@@ -59,8 +59,8 @@ public sealed class NewDownloadWindow : ToolWindow
         // ----- the file: icon, name (extension locked beside it), category · size · site -----
         _name = new TextBox
         {
-            FontSize = 18,
-            FontWeight = FontWeights.SemiBold,
+            FontSize = DialogText.TitleSize,
+            FontFamily = DialogText.Font,
             Padding = new Thickness(6, 2, 6, 3),
             Margin = new Thickness(-7, 0, 0, 0),
             MinWidth = 40,
@@ -69,10 +69,11 @@ public sealed class NewDownloadWindow : ToolWindow
             IsSpellCheckEnabled = false,
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_name, "File name");
-        // Quiet until hovered or focused: it reads as the card's title.
-        foreach (var key in new[] { "TextControlBackground", "TextControlBorderBrush", "TextControlBorderBrushPointerOver" })
+        // Quiet until hovered, which shows the box, or focused: it reads as the window's title.
+        foreach (var key in new[] { "TextControlBackground", "TextControlBorderBrush" })
             _name.Resources[key] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        _extText = new TextBlock { FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text(caption: true, secondary: true) };
+        _extText = DialogText.Text(caption: true, secondary: true);
+        _extText.VerticalAlignment = VerticalAlignment.Center;
         _extChip = new Border
         {
             CornerRadius = new CornerRadius(4),
@@ -98,7 +99,8 @@ public sealed class NewDownloadWindow : ToolWindow
         nameRow.Children.Add(_name);
         Grid.SetColumn(_extChip, 1);
         nameRow.Children.Add(_extChip);
-        _meta = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Style = ThemedStyles.Text(caption: true, secondary: true) };
+        _meta = DialogText.Text(caption: true, secondary: true);
+        _meta.Margin = new Thickness(0, -2, 0, 0);
         ToolTipService.SetToolTip(_meta, item.Url);
         var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { nameRow, _meta } };
         // The name box grows with the name, up to what leaves room for the chip.
@@ -106,30 +108,18 @@ public sealed class NewDownloadWindow : ToolWindow
         names.SizeChanged += (_, _) => FitName();
         _extChip.SizeChanged += (_, _) => FitName();
         _glyph.Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorSecondaryBrush"));
-        var fileGrid = new Grid { ColumnSpacing = 16 };
-        fileGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
-        fileGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        fileGrid.Children.Add(new Grid { Width = 48, Height = 48, Children = { _glyph, _icon } });
-        Grid.SetColumn(names, 1);
-        fileGrid.Children.Add(names);
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(8),
-            BorderThickness = new Thickness(1),
-            Padding = new Thickness(14),
-            Style = ThemedStyles.Card(),
-            Child = fileGrid,
-        };
+        _head = AskParts.Head(new Grid { Width = 48, Height = 48, Children = { _glyph, _icon } }, names);
 
         // ----- where it goes -----
-        _where = new FolderChoice(this, baseFolder, categoryFolders, () => CategoryOf(FullName)) { Margin = new Thickness(0, 18, 0, 0) };
+        _where = new FolderChoice(this, baseFolder, categoryFolders, () => CategoryOf(FullName)) { Margin = new Thickness(0, 20, 0, 0) };
         _where.Changed += HideError;
         _name.TextChanged += (_, _) => HideError();
 
         // ----- footer: the option on the left (small), the answers on the right -----
-        _dontAsk = new CheckBox { Content = "Always start browser downloads without asking", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
-        ToolTipService.SetToolTip(_dontAsk, "You can turn asking back on in Settings");
-        var ask = new Viewbox { Height = 26, Stretch = Stretch.Uniform, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Child = _dontAsk };
+        _dontAsk = new CheckBox { Content = "Don't ask again", FontFamily = DialogText.Font, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        const string about = "Downloads from your browser start right away. You can change this in Settings, under Browsers.";
+        ToolTipService.SetToolTip(_dontAsk, about);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(_dontAsk, about);
         var start = new Button { Content = "Download", MinWidth = 88, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
         var later = new Button { Content = "Later", MinWidth = 72 };
         ToolTipService.SetToolTip(later, "Keep it in the list, paused");
@@ -137,19 +127,17 @@ public sealed class NewDownloadWindow : ToolWindow
         start.Click += async (_, _) => await Decide(startNow: true);
         later.Click += async (_, _) => await Decide(startNow: false);
         cancel.Click += async (_, _) => await CancelDownload();
+        foreach (var b in new[] { start, later, cancel }) b.FontFamily = DialogText.Font;
         var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { start, later, cancel } };
-        var footer = new Grid { ColumnSpacing = 12, Margin = new Thickness(0, 20, 0, 0) };
+        var footer = new Grid { ColumnSpacing = 12 };
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        footer.Children.Add(ask);
+        footer.Children.Add(_dontAsk);
         Grid.SetColumn(buttons, 1);
         footer.Children.Add(buttons);
 
-        var root = new StackPanel
-        {
-            Padding = new Thickness(24, 8, 24, 20),
-            Children = { card, _where, _error, footer },
-        };
+        var body = new StackPanel { Padding = new Thickness(24, 12, 24, 0), Children = { _head, _where, _error } };
+        var root = new StackPanel { Children = { body, AskParts.Footer(footer) } };
         // Enter answers Download (from anywhere but the open chip menu), Esc is Cancel.
         root.KeyDown += async (_, e) =>
         {
@@ -224,9 +212,13 @@ public sealed class NewDownloadWindow : ToolWindow
         _iconExt = ext;
         _glyph.Glyph = Categories.Glyph(category);
         _icon.Source = null;
+        _glyph.Visibility = Visibility.Visible;
+        AskParts.AlignIcon(_head, null);
         if (ext.Length == 0) return;
         var image = await FileIcons.TypeIconAsync(ext, 48);
-        if (_iconExt == ext) _icon.Source = image;
+        if (_iconExt != ext) return;
+        _icon.Source = image;
+        AskParts.AlignIcon(_head, image);
         _glyph.Visibility = _icon.Source is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -241,7 +233,7 @@ public sealed class NewDownloadWindow : ToolWindow
         var name = FullName;
         var folder = _where.Folder;
         if (_name.Text.Trim().Length == 0) { ShowError("Enter a file name."); return; }
-        if (_where.Problem is { } problem) { ShowError(problem); return; }
+        if (_where.Problem is { } problem) { _where.ShowProblem(problem); Refit(); return; }
         var nameChanged = name != _shownName;
         // Only a folder the user changed is fixed; otherwise the category follows the server's file name.
         var folderChanged = !_where.IsDefaultFor(CategoryOf(name));
@@ -301,14 +293,19 @@ public sealed class NewDownloadWindow : ToolWindow
     {
         _error.Message = message;
         _error.IsOpen = true;
+        _error.Visibility = Visibility.Visible;   // hidden when closed, or its margin stays
         FitHeight();
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
     }
 
+    private void Refit() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
+
     private void HideError()
     {
+        if (_where.ShowProblem(null)) Refit();
         if (!_error.IsOpen) return;
         _error.IsOpen = false;
+        _error.Visibility = Visibility.Collapsed;
         DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
     }
 
