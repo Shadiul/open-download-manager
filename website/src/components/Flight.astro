@@ -1,0 +1,69 @@
+---
+// The app icon at the top of Home. With motion allowed, the rocket flies in from far away at the bottom centre of the
+// screen, makes one lap and lands as this icon. Without it (reduced motion, no script, no WebGL) the icon is simply there.
+import { url } from '../lib/site';
+---
+<script is:inline>
+  // Before the first paint: hide the still icon only if the flight will play. Not again when coming back from another page here.
+  (() => {
+    const nav = performance.getEntriesByType('navigation')[0];
+    const back = nav && nav.type !== 'reload' && document.referrer.startsWith(location.origin + '/');
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches || back) return;
+    document.documentElement.classList.add('fly');
+    window.odmStill = setTimeout(() => document.documentElement.classList.remove('fly'), 6000);
+  })();
+</script>
+<div class="spot"><img id="icon" src={url('img/icon.webp')} data-img={url('img/')} width="1024" height="1024" alt="The app’s icon: a rocket circling the globe" fetchpriority="high" /></div>
+<style>
+  .spot { width: 330px; } #icon { display: block; width: 360px; max-width: none; height: auto; margin: -4px 0 -4px -15px; }
+  :global(.fly) #icon { visibility: hidden; }
+  :global(.landed) #icon { animation: idle 7s ease-in-out infinite; }
+  @keyframes idle { 50% { transform: translateY(-4px); } }
+  :global(.sky) { position: absolute; left: 0; pointer-events: none; z-index: 1; }
+  @media (max-width: 899px) { .spot { width: 200px; margin: 0 auto; } #icon { width: 200px; margin: 0; } }
+  @media (prefers-reduced-motion: reduce) { #icon { animation: none !important; } }
+</style>
+<script>
+  const root = document.documentElement, icon = document.getElementById('icon') as HTMLImageElement;
+  const still = () => { clearTimeout((window as any).odmStill); root.classList.remove('fly'); };
+
+  const start = async () => {
+    const { makeFlight } = await import('../lib/flight.js');
+    const r = icon.getBoundingClientRect(), wide = innerWidth, k = r.width / 1024, u = 446.2 * k; // u: half the ring's length
+    const cx = r.left + 518.5 * k, cy = r.top + scrollY + 515.5 * k;
+    // On a wide screen it comes from the bottom centre of the screen; on a phone from below the icon, clear of the text.
+    const big = wide >= 900, top = big ? 0 : cy - 1.5 * u, bottom = big ? Math.max(innerHeight, cy + 2 * u) : cy + 2.1 * u;
+    const from = big ? [(wide / 2 - cx) / u, (cy - bottom) / u - 0.15] : [Math.max(-0.94, (24 - cx) / u), -2.2];
+    const dpr = Math.min(devicePixelRatio || 1, 2, Math.sqrt(6e6 / (wide * (bottom - top))));
+    const sky = document.createElement('canvas');
+    sky.className = 'sky'; sky.setAttribute('aria-hidden', 'true');
+    sky.width = Math.round(wide * dpr); sky.height = Math.round((bottom - top) * dpr);
+    Object.assign(sky.style, { top: top + 'px', width: wide + 'px', height: bottom - top + 'px' });
+    const f = await makeFlight(sky, { img: icon.dataset.img!, unit: k * dpr, at: [cx * dpr, (cy - top) * dpr], start: from });
+    if (!root.classList.contains('fly')) return f.free(); // it took too long: the icon is already there
+    clearTimeout((window as any).odmStill);
+    document.body.append(sky);
+    let t = 0, last = 0, frame = 0, seen = true, slow = 0, over = false;
+    const land = () => {
+      if (over) return;
+      over = true; cancelAnimationFrame(frame); eye.disconnect(); still(); root.classList.add('landed');
+      requestAnimationFrame(() => { sky.remove(); f.free(); });
+    };
+    const tick = (now: number) => {
+      const gap = now - last; last = now;
+      // a PC that cannot keep up gets the finished icon
+      slow = gap > 70 && gap < 1000 ? slow + 1 : Math.max(0, slow - 0.25);
+      if (slow > 10) return land();
+      t += Math.min(gap, 50) / 1000;
+      if (t >= f.secs) { f.at(f.secs); return land(); }
+      f.at(t); frame = requestAnimationFrame(tick);
+    };
+    const go = () => { cancelAnimationFrame(frame); if (!over && seen && !document.hidden) { last = performance.now(); frame = requestAnimationFrame(tick); } };
+    const eye = new IntersectionObserver((e) => { seen = e.at(-1)!.isIntersecting; go(); }, { threshold: big ? 0 : 0.5 });
+    f.at(0); eye.observe(icon);
+    document.addEventListener('visibilitychange', go);
+    addEventListener('resize', () => { if (innerWidth !== wide) land(); });
+    if (import.meta.env.DEV) Object.assign(window, { odmFlight: { secs: f.secs, at: (v: number) => { cancelAnimationFrame(frame); eye.disconnect(); f.at(v); }, land } });
+  };
+  if (root.classList.contains('fly')) start().catch((e) => { console.warn('Opening flight skipped:', e.message); still(); });
+</script>

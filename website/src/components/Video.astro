@@ -1,0 +1,90 @@
+---
+// A drawing of a YouTube video playing in Edge, with the extension's real button and menu on it.
+// The button and menu use the extension's own place, sizes, colours and labels (extension/content.js and content.css).
+// Everything else is made up: our own artwork, no logo, no real video or channel (the address is not a valid video id).
+import { url } from '../lib/site';
+const scene = url('img/scene.webp');
+const menu = [['2160p', 'mp4 · 1.4 GB'], ['1440p', 'mp4 · 702.5 MB'], ['1080p', 'mp4 · 318.2 MB'], ['720p', 'mp4 · 164.9 MB'], ['Audio only (MP3)', 'mp3 · 11.6 MB']];
+const next = [
+  { t: 'Night train to the coast', c: 'Slow Window', d: '24:10', a: 'night' },
+  { t: 'Dunes at dusk', c: 'Quiet Mornings', d: '8:42', a: 'dunes' },
+  { t: 'An hour by the sea', c: 'Tide Table', d: '1:00:03', a: 'sea' },
+  { t: 'First snow in the forest', c: 'Quiet Mornings', d: '12:27', a: 'snow' },
+];
+---
+<div class="br" role="img" aria-label="A video playing on YouTube in Microsoft Edge, with the Download this video button in its top right corner. The button’s menu lists 2160p, 1440p, 1080p, 720p and audio only.">
+  <div class="tabs">
+    <svg class="i" viewBox="0 0 16 16"><path d="M2.500 4.500a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-7a2 2 0 0 1-2-2zM2.500 6h11"></path></svg>
+    <div class="tab"><svg class="fav" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7"></circle><path d="M6.500 5.200v5.600L11 8z"></path></svg><span>Morning at the lake - YouTube</span><svg class="i s" viewBox="0 0 16 16"><path d="M4.500 4.500l7 7M11.500 4.500l-7 7"></path></svg></div>
+    <svg class="i s plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10"></path></svg>
+    <div class="win"><svg class="i s" viewBox="0 0 16 16"><path d="M3 8h10"></path></svg><svg class="i s" viewBox="0 0 16 16"><path d="M3.500 3.500h9v9h-9z"></path></svg><svg class="i s" viewBox="0 0 16 16"><path d="M3.500 3.500l9 9M12.500 3.500l-9 9"></path></svg></div>
+  </div>
+  <div class="bar2">
+    <svg class="i" viewBox="0 0 16 16"><path d="M13.500 8h-11M7 3.500L2.500 8 7 12.500"></path></svg>
+    <svg class="i" viewBox="0 0 16 16"><path d="M13 8a5 5 0 1 1-1.600-3.700M13 2v3h-3"></path></svg>
+    <div class="url"><svg class="i s" viewBox="0 0 16 16"><path d="M4 7h8v6H4zM5.500 7V5a2.500 2.500 0 0 1 5 0v2"></path></svg><span><i class="pre">https://www.</i><b>youtube.com</b>/watch?v=morning-lake</span><svg class="i s star" viewBox="0 0 16 16"><path d="M8 2l1.800 3.800 4.200.5-3.100 2.900.8 4.100L8 11.300l-3.700 2 .8-4.100L2 6.300l4.200-.5z"></path></svg></div>
+    <img src={url('img/app.png')} width="18" height="18" alt="" />
+    <svg class="i dots" viewBox="0 0 16 16"><path d="M3 8h.01M8 8h.01M13 8h.01"></path></svg>
+  </div>
+  <div class="page">
+    <div class="mast"><svg class="i" viewBox="0 0 16 16"><path d="M2 4h12M2 8h12M2 12h12"></path></svg><div class="find"><span>Search</span><i><svg class="i s" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.200"></circle><path d="M10.200 10.200L14 14"></path></svg></i></div><i class="me"></i></div>
+    <div class="cols">
+      <div class="main">
+        <div class="film"><img src={scene} width="1600" height="900" alt="" loading="lazy" />
+          <div class="ctl"><div class="line"><i></i><u></u><b></b></div>
+            <svg viewBox="0 0 24 24"><path d="M6.500 5h3.800v14H6.500zM13.700 5h3.800v14h-3.800z"></path></svg>
+            <svg viewBox="0 0 24 24"><path d="M5 5v14l10-7zM16.500 5H19v14h-2.500z"></path></svg>
+            <svg viewBox="0 0 24 24"><path d="M3.500 9v6h4l5 4.500v-15L7.500 9zM15 8.200v7.600a4.300 4.300 0 0 0 0-7.600z"></path></svg>
+            <span>3:07 / 12:48</span>
+            <svg viewBox="0 0 24 24" class="r"><path fill-rule="evenodd" d="M3 5h18v14H3zm3 5v4h4.500v-1.300H7.500v-1.400h3V10zm7 0v4h4.500v-1.300h-3v-1.400h3V10z"></path></svg>
+            <svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M10 3h4l.5 2.600 1.900 1.100 2.500-.9 2 3.400-2 1.800v2l2 1.800-2 3.400-2.500-.9-1.900 1.100L14 21h-4l-.5-2.600-1.900-1.100-2.500.9-2-3.400 2-1.800v-2L3.100 9.200l2-3.400 2.500.9 1.900-1.100zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"></path></svg>
+            <svg viewBox="0 0 24 24"><path d="M4 4h6v2H6v4H4zM14 4h6v6h-2V6h-4zM4 14h2v4h4v2H4zM18 14h2v6h-6v-2h4z"></path></svg>
+          </div>
+          <div class="odm"><div class="o-bar"><span class="o-btn">Download this video</span><span class="o-x">×</span></div>
+            <div class="o-menu"><p>Morning at the lake</p>{menu.map(([q, s]) => <div class:list={{ on: q === '1080p' }}><span>{q}</span><i>{s}</i></div>)}</div>
+            <svg class="cur" viewBox="0 0 20 26"><path d="M2 1v19l5-4.500 3.500 8 3.500-1.500-3.500-7.800H17z" fill="#fff" stroke="#111" stroke-width="1.200" stroke-linejoin="round"></path></svg>
+          </div>
+        </div>
+        <div class="title">Morning at the lake</div>
+        <div class="row"><i class="ch"></i><span class="who">Quiet Mornings</span><span class="sub">Subscribe</span>
+          <span class="pill"><svg class="i" viewBox="0 0 20 20"><path d="M3 9h3v8H3zM6 9l3.500-6.500c1.300 0 2 .9 1.700 2.200L10.500 8H16a1.500 1.500 0 0 1 1.500 1.900l-1.500 5.800A1.800 1.800 0 0 1 14.200 17H6"></path></svg><u></u><svg class="i flip" viewBox="0 0 20 20"><path d="M3 9h3v8H3zM6 9l3.500-6.500c1.300 0 2 .9 1.700 2.200L10.500 8H16a1.500 1.500 0 0 1 1.500 1.900l-1.500 5.800A1.800 1.800 0 0 1 14.200 17H6"></path></svg></span>
+          <span class="pill share"><svg class="i" viewBox="0 0 20 20"><path d="M11.500 3.500L18 9.500l-6.500 6v-3.700C7 11.800 4 13 2 16c.6-4.500 3.500-8.200 9.500-9z"></path></svg>Share</span></div>
+      </div>
+      <div class="next">{next.map((n) => <div class="v"><div class:list={['th', n.a]}><svg viewBox="0 0 160 90" preserveAspectRatio="xMidYMid slice">
+        {n.a === 'night' && <><rect width="160" height="90" fill="#1c2747"></rect><circle cx="118" cy="24" r="10" fill="#f3e6c0"></circle><path d="M0 58 30 40l26 16 30-24 34 26 40-20v52H0z" fill="#111a33"></path><path d="M0 68h112q14 0 18 10H0z" fill="#c9554d"></path><path d="M8 71h12v4H8zm18 0h12v4H26zm18 0h12v4H44zm18 0h12v4H62zm18 0h12v4H80z" fill="#ffe2a3"></path><path d="M0 80h160v10H0z" fill="#0b1124"></path></>}
+        {n.a === 'dunes' && <><rect width="160" height="90" fill="#f0b48a"></rect><circle cx="46" cy="36" r="13" fill="#fbe3bd"></circle><path d="M0 56q40-26 84-4t76-10v48H0z" fill="#d3825b"></path><path d="M0 74q52-24 92-6t68-8v30H0z" fill="#a8583f"></path></>}
+        {n.a === 'sea' && <><rect width="160" height="90" fill="#a9d6e5"></rect><circle cx="80" cy="42" r="14" fill="#fff3d1"></circle><path d="M0 46h160v44H0z" fill="#2c7da0"></path><path d="M0 60q20-6 40 0t40 0 40 0 40 0v30H0z" fill="#1f6385"></path><path d="M112 45V26l14 19zM106 47h24l-5 6h-14z" fill="#fff"></path></>}
+        {n.a === 'snow' && <><rect width="160" height="90" fill="#c8d6e2"></rect><path d="M14 78 30 24l16 54zM52 80l13-42 13 42zM92 78l18-60 18 60zM130 80l12-38 12 38z" fill="#3f6272"></path><path d="M0 74q40-10 80-2t80-2v20H0z" fill="#f5f9fc"></path></>}
+      </svg><b>{n.d}</b></div><p>{n.t}</p><span>{n.c}</span></div>)}</div>
+    </div>
+  </div>
+</div>
+<style>
+  .br { --p: light-dark(#fff, #0f0f0f); --t: light-dark(#0f0f0f, #f1f1f1); --d: light-dark(#606060, #aaa); --soft: light-dark(#f2f2f2, #272727); --frame: light-dark(#e6eaee, #1b1d20); --tool: light-dark(#f9fafb, #2b2d31);
+    height: 494px; overflow: hidden; border-radius: 9px; background: var(--p); box-shadow: var(--lift); color: var(--t); font: 13px/1.35 "Segoe UI", system-ui, sans-serif; user-select: none; }
+  svg { display: block; flex: none; } .i { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.200; stroke-linecap: round; stroke-linejoin: round; } .i.s { width: 13px; height: 13px; } .dots { stroke-width: 2; }
+  i, u { font-style: normal; text-decoration: none; } p { text-wrap: initial; }
+  .tabs { height: 38px; display: flex; align-items: center; gap: 10px; padding-left: 12px; background: var(--frame); color: light-dark(#33373c, #d5d8dc); }
+  .tab { align-self: flex-end; height: 32px; width: 236px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px 8px 0 0; background: var(--tool); font-size: 12px; } .tab span { flex: 1; white-space: nowrap; overflow: hidden; } .fav { width: 15px; height: 15px; fill: light-dark(#7b828b, #9aa1ab); } .fav path { fill: var(--tool); }
+  .win { margin-left: auto; align-self: stretch; display: flex; } .win svg { margin: auto 16px; stroke-width: 1.100; }
+  .bar2 { height: 42px; display: flex; align-items: center; gap: 14px; padding: 0 14px; background: var(--tool); border-bottom: 1px solid light-dark(#0000000f, #ffffff12); color: light-dark(#33373c, #d5d8dc); }
+  .url { flex: 1; height: 30px; display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 15px; background: light-dark(#fff, #1c1d20); box-shadow: inset 0 0 0 1px light-dark(#00000014, #ffffff14); font-size: 13px; color: var(--d); white-space: nowrap; overflow: hidden; } .url b { font-weight: 400; color: var(--t); } .star { margin-left: auto; }
+  .mast { height: 46px; display: flex; align-items: center; gap: 16px; padding: 0 18px; } .find { width: 300px; height: 30px; margin: 0 auto; display: flex; border-radius: 15px; box-shadow: inset 0 0 0 1px light-dark(#ccc, #303030); overflow: hidden; color: var(--d); } .find span { flex: 1; padding: 6px 14px; } .find i { width: 46px; display: grid; place-items: center; background: var(--soft); border-left: 1px solid light-dark(#ccc, #303030); }
+  .me, .ch { width: 26px; height: 26px; border-radius: 50%; background: linear-gradient(#7fa7c9 55%, #35506b 55%); }
+  .cols { display: flex; gap: 16px; padding: 0 0 0 18px; } .main { width: 500px; flex: none; }
+  .film { position: relative; height: 281px; border-radius: 10px; overflow: hidden; background: #000; } .film > img { width: 100%; height: 100%; object-fit: cover; }
+  .ctl { position: absolute; inset: auto 0 0; height: 78px; padding: 36px 10px 0; display: flex; align-items: center; gap: 12px; color: #fff; font-size: 12px; background: linear-gradient(#0000, #000b); } .ctl svg { width: 20px; height: 20px; fill: #fff; } .ctl .r { margin-left: auto; }
+  .line { position: absolute; left: 10px; right: 10px; bottom: 39px; height: 3px; background: #ffffff40; } .line i, .line u { position: absolute; inset: 0 auto 0 0; width: 24.300%; background: #f03; } .line u { width: 46%; background: #ffffff66; z-index: 0; } .line i { z-index: 1; } .line b { position: absolute; z-index: 2; left: 24.300%; top: -4.500px; width: 12px; height: 12px; margin-left: -6px; border-radius: 50%; background: #f03; }
+  .title { font-size: 17px; font-weight: 600; margin-top: 11px; } .row { display: flex; align-items: center; gap: 10px; margin-top: 7px; } .ch { width: 32px; height: 32px; background: linear-gradient(#e9b7a0 50%, #56527f 50%); } .ch { flex: none; } .who { white-space: nowrap; font-weight: 600; font-size: 13.500px; }
+  .sub, .pill { height: 32px; display: flex; align-items: center; gap: 7px; padding: 0 14px; border-radius: 16px; font-weight: 600; font-size: 12.500px; background: var(--soft); } .sub { background: var(--t); color: var(--p); margin-left: 4px; } .sub + .pill { margin-left: auto; } .pill u { width: 1px; height: 18px; margin: 0 4px; background: light-dark(#ccc, #4a4a4a); } .flip { transform: rotate(180deg); }
+  .next { width: 200px; flex: none; } .v { margin-bottom: 12px; } .th { position: relative; height: 78px; border-radius: 8px; overflow: hidden; } .th svg { width: 100%; height: 100%; } .th b { position: absolute; left: 6px; bottom: 5px; padding: 1px 4px; border-radius: 4px; background: #000c; color: #fff; font: 600 11px/1.3 "Segoe UI"; } .v p { font-weight: 600; font-size: 12.500px; margin-top: 5px; white-space: nowrap; } .v > span { color: var(--d); font-size: 11.500px; }
+  /* the extension: content.css, unchanged */
+  .odm { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; align-items: flex-end; gap: 4px; font: 13px/1.3 "Segoe UI", Roboto, system-ui, sans-serif; }
+  .o-bar { display: flex; gap: 2px; } .o-btn { padding: 7px 12px; border-radius: 6px 0 0 6px; background: #1f6feb; color: #fff; font: 600 13px/1.2 "Segoe UI", Roboto, system-ui, sans-serif; box-shadow: 0 2px 8px #0006; white-space: nowrap; } .o-x { width: 28px; display: grid; place-items: center; border-radius: 0 6px 6px 0; background: #1f6feb; color: #fff; font: 16px/1 "Segoe UI", Roboto, system-ui, sans-serif; box-shadow: 0 2px 8px #0006; }
+  .o-menu { min-width: 220px; padding: 4px; border-radius: 8px; background: #1f1f1f; color: #f1f1f1; box-shadow: 0 4px 16px #00000080; } .o-menu div { display: flex; justify-content: space-between; gap: 12px; padding: 7px 10px; border-radius: 5px; } .o-menu .on { background: #3a3a3a; } .o-menu i { color: #aaa; } .o-menu p { padding: 6px 10px; color: #aaa; }
+  .cur { position: absolute; width: 17px; height: 22px; right: 118px; top: 148px; }
+  @media (max-width: 760px) {
+    /* closer in: the player fills the width, the button stays at its real size */
+    .br { height: auto; padding-bottom: 14px; } .mast, .next, .share, .win, .plus, .ctl svg:nth-of-type(2) { display: none; } .bar2 { gap: 10px; padding: 0 10px; } .cols { padding: 0; } .main { width: 100%; } .film { border-radius: 0; height: 290px; } .film > img { object-position: 30% 50%; } .title, .row { margin-left: 14px; margin-right: 14px; } .dots, .star, .pre { display: none; } .row { gap: 8px; } .sub, .pill { padding: 0 11px; } .pill { gap: 4px; }
+  }
+</style>

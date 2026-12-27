@@ -1,0 +1,118 @@
+---
+import Base from '../layouts/Base.astro';
+import Flight from '../components/Flight.astro';
+import Space from '../components/Space.astro';
+import AppShot from '../components/AppShot.astro';
+import Video from '../components/Video.astro';
+import Icon from '../components/Icon.astro';
+import Soon from '../components/Soon.astro';
+import { url, repo } from '../lib/site';
+import { newest, find, size, day } from '../lib/release';
+// The order: what it is > how it finishes a big file > videos > your browser > why you can trust it > questions > get it.
+// Headings are plain and direct, like the main one.
+// The file in the pictures is the file in the text: 5.9 GB, 3.8 GB of it here, 64%. New pictures need the same numbers, or new text.
+const r = await newest(), setup = find(r, 'setup');
+---
+<Base title="Open Download Manager: a free download manager for Windows" description="A free download manager for Windows. It brings in big files fast, saves videos from the web, and picks up where it was after a break. Open source, with no ads and no account." bar="#060914">
+  <div class="launch">
+  <div class="w hero">
+    <div class="say">
+      <h1><span>A free download manager</span> <span>for Windows.</span></h1>
+      <p class="lead">Open Download Manager brings in big files fast, saves videos from the web, and picks up where it was after a break. Open source, with no ads and no account.</p>
+      <div class="go"><a class="btn" href={url('download/?start')} data-get><Icon name="down" />Download for Windows</a><span class="sm dim">Version {r.version}, {size(setup?.size ?? 0)}<br />Windows 10 and 11, 64-bit</span></div>
+      <Soon />
+    </div>
+    <Flight />
+  </div>
+  <Space light="space" />
+  </div>
+  <div class="w">
+    <AppShot name="main" eager crop alt="The main window: a list of downloads with their size, progress and speed. The first one, 5.9&nbsp;GB, is at 64%." />
+    <p class="cap">All your downloads in one list. The first one, 5.9&nbsp;GB, is the example below.</p>
+    {/* take this line out once the released app looks like the pictures */}
+    <p class="next">Pictures show the next version.</p>
+  </div>
+
+  <section class="w" id="features">
+    <h2>Big files, from start to finish</h2>
+    <div class="side">
+      <AppShot name="progress-chunks" alt="The progress window of the 5.9 GB file at 64%: a speed graph, and the pieces of the file, each with its own progress and speed." />
+      <ol class="tale">
+        <li><h3>You click download</h3><p>The file comes in up to 32 pieces at the same time, instead of one long line. A connection that finishes early helps with the slowest piece.</p></li>
+        <li><h3>The Wi-Fi drops, the file stays</h3><p>The 3.8&nbsp;GB you have are safe on your disk. The app tries again by itself, and if the <span class="nw">Wi-Fi</span> needs longer, you press Resume when it’s back.</p></li>
+        <li><h3>The laptop restarts, the file goes on</h3><p>Updates come when they like. Open the app again, and it continues from where it was.</p></li>
+        <li><h3>You go to bed, it keeps going</h3><p>Leave it running, with anything else you lined up. When the last file lands, the PC can go to sleep too.</p></li>
+      </ol>
+    </div>
+  </section>
+
+  <section class="w">
+    <h2>Save videos from the web</h2>
+    <div class="side wide">
+      <div><Video /><p class="note">Example page with a made-up video. The app isn’t connected with YouTube.</p></div>
+      <div class="tx"><p>Links stop working, and trains have no signal. A video on your own disk just plays.</p><p>Point at a video and a button appears in its corner. Pick a quality, from 2160p down to MP3 if you only want the sound.</p><p><b>YouTube:</b> in Edge the button is right on the video. In Chrome, Brave, Vivaldi and Opera, copy the video’s link and the app offers the same choices.</p><p><b>Vimeo, X, Reddit, TikTok and more:</b> the button works in all of them.</p><p>For videos you have the right to download.</p></div>
+    </div>
+  </section>
+
+  <section class="w">
+    <div class="side back">
+      <div class="tx"><h2>Works with your browser</h2><p>Click download in your browser, like you always do. The extension passes the file to the app, even when it’s behind your own login.</p><p>It comes with the app, for Edge, Chrome, Brave, Vivaldi and Opera. You add it once, on the first start.</p></div>
+      <div class="stage"><AppShot name="welcome-browsers" alt="The welcome step that lists your browsers, with an Add button for the extension." /></div>
+    </div>
+  </section>
+
+  <section class="src"><div class="w">
+    <div><h2>Free and open source</h2><p>Shadiul Huda builds the app in the open. The code, every release and every change are public, so you can check it for yourself.</p><a href={repo}>Look inside on GitHub</a></div>
+    <dl class="rows">
+      <div><dt>Price</dt><dd>Free. No trial that runs out, no paid version.</dd></div>
+      <div><dt>Ads</dt><dd>None, not even in the installer.</dd></div>
+      <div><dt>Account</dt><dd>None. We don’t want your email.</dd></div>
+      <div><dt>Tracking</dt><dd>None. What you download is your business.</dd></div>
+      <div><dt>Code</dt><dd>Open source under GPL-3.0. Read it, change it, share it.</dd></div>
+      <div><dt>Good to know</dt><dd>The installer isn’t code-signed yet, so Windows may warn you. <a href={url('download/#next')}>See what to do</a></dd></div>
+    </dl>
+  </div></section>
+
+  <section class="w help" id="help">
+    <h2>Common questions</h2>
+    <div class="qa">
+      <div><h3>Windows shows a warning. Is that normal?</h3><p>Yes, for now. Windows doesn’t recognize the installer because it isn’t code-signed yet. Choose <b>More info</b>, then <b>Run anyway</b>. To be sure you have the real file, <a href={url('download/#check')}>compare its checksum</a>.</p></div>
+      <div><h3>Can every download go on after a break?</h3><p>Almost. A few servers don’t allow it, and then the file has to start over. If the file changed on the server in the meantime, it starts over too, so you never get a mix of two versions.</p></div>
+      <div><h3>How do I add it to my browser?</h3><p>The app shows your browsers the first time it starts, and later under Settings, Browsers. Choose <b>Add</b> next to yours and follow the steps.</p></div>
+      <div><h3>What am I allowed to download?</h3><p>Files and videos you have the right to download. The app doesn’t get around DRM, paywalls or logins you don’t have.</p></div>
+    </div>
+    <p class="ask">Something else? <a href={`${repo}/issues`}>Ask on GitHub</a>.</p>
+  </section>
+
+  <section class="end"><div class="w">
+    <h2>Get Open Download Manager</h2>
+    <div class="go"><a class="btn" href={url('download/?start')}><Icon name="down" />Download for Windows</a><span class="sm dim">Free, {size(setup?.size ?? 0)}. Installs just for you,<br />no administrator rights needed</span></div>
+    <Soon />
+  </div></section>
+</Base>
+<style>
+  /* the menu and the text above the app picture sit on space, so they use the dark colors in both themes */
+  .launch { position: relative; } .hero, :global(.top) { color-scheme: dark; --dim: #bfc6d2; color: var(--ink); } :global(.top) { border-color: #ffffff1a; }
+  .hero { display: grid; grid-template-columns: 1fr 330px; gap: 40px; align-items: center; padding: 44px 0 36px; }
+  h1 span { display: block; } .nw { white-space: nowrap; }
+  .say { position: relative; z-index: 2; } .lead { font-size: 17px; color: var(--dim); max-width: 60ch; margin-top: 18px; }
+  .go { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; margin: 22px 0 16px; }
+  .cap { color: var(--dim); margin-top: 22px; } .next { color: var(--dim); font-size: 14px; margin-top: 4px; }
+  section { padding-top: clamp(72px, 9vw, 112px); }
+  .side { display: grid; grid-template-columns: 504px 1fr; gap: 64px; align-items: center; margin-top: 36px; } .side p { color: var(--dim); margin-top: 12px; max-width: 46ch; }
+  /* Ring and line share one center: the line is inset by (ring - line) / 2 from the ring's left edge. --ring is the whole ring, border included. */
+  .tale { --ring: 14px; --bar: 2px; --row: 24px; --gap: 6px; --mid: calc(var(--row) / 2); --reach: calc(var(--ring) / 2 + var(--gap)); }
+  .tale li { position: relative; padding: 0 0 28px 30px; } .tale li:last-child { padding-bottom: 0; } .tale h3, .tale p { line-height: var(--row); } .tale p { margin-top: 4px; }
+  .tale li::before { content: ''; position: absolute; left: 0; top: calc(var(--mid) - var(--ring) / 2); width: var(--ring); height: var(--ring); border-radius: 50%; border: 2px solid var(--acc); } .tale li:last-child::before { background: var(--acc); }
+  .tale li:not(:last-child)::after { content: ''; position: absolute; left: calc((var(--ring) - var(--bar)) / 2); width: var(--bar); top: calc(var(--mid) + var(--reach)); bottom: calc(var(--reach) - var(--mid)); background: var(--line); }
+  .wide { grid-template-columns: 700px 1fr; gap: 44px; } .back { grid-template-columns: 1fr 640px; margin-top: 0; } .tx b { color: var(--ink); font-weight: 600; } .wide .tx p:first-child { margin-top: 0; color: var(--ink); font-size: 18px; } .side .note { font-size: 13px; max-width: none; }
+  .stage { height: 340px; border-radius: 9px; background: var(--stage); overflow: hidden; padding: 28px 0 0 28px; } .stage :global(.shot) { width: 560px; }
+  .src { margin-top: clamp(72px, 9vw, 112px); padding: 72px 0 80px; background: var(--card); border-block: 1px solid var(--line); } .src .w { display: grid; grid-template-columns: 340px 1fr; gap: 64px; } .src p { color: var(--dim); margin: 14px 0 22px; }
+  .help { padding-top: 72px; } .qa { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 48px; margin-top: 30px; } .qa p, .ask { color: var(--dim); margin-top: 4px; max-width: 60ch; } .qa b { color: var(--ink); font-weight: 600; } .ask { margin-top: 28px; }
+  .end { margin-top: 72px; padding: 72px 0 80px; border-top: 1px solid var(--line); background: radial-gradient(70% 120% at 85% 110%, light-dark(#5a9fe01f, #3a7ed624), #0000 70%); } .end h2 { font-size: clamp(30px, 4vw, 42px); }
+  .end + :global(footer) { margin-top: 0; }
+  @media (max-width: 1120px) { .wide { grid-template-columns: 1fr; gap: 24px; } .wide > div:first-child { max-width: 700px; } .back { grid-template-columns: 1fr 1.4fr; } }
+  @media (max-width: 1040px) { .side { gap: 40px; } .side:not(.wide, .back) { grid-template-columns: 1fr 1fr; } .src .w { grid-template-columns: 260px 1fr; gap: 40px; } }
+  @media (max-width: 899px) { .hero { grid-template-columns: 1fr; gap: 26px; padding: 32px 0 30px; } }
+  @media (max-width: 760px) { h1 span { display: inline; } .side, .side:not(.wide, .back), .qa, .src .w { grid-template-columns: 1fr; } .side { margin-top: 26px; gap: 30px; } .back { margin-top: 0; } .stage { height: 284px; padding: 22px 0 0 22px; } .stage :global(.shot) { width: 480px; } .src, .end { padding-block: 56px; } }
+</style>

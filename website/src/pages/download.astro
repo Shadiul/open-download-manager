@@ -1,0 +1,84 @@
+---
+import Base from '../layouts/Base.astro';
+import AppShot from '../components/AppShot.astro';
+import Icon from '../components/Icon.astro';
+import { url, repo } from '../lib/site';
+import { newest, find, size, day, type Kind } from '../lib/release';
+const r = await newest(), f = (k: Kind) => find(r, k), setup = f('setup');
+const others = ([
+  { kind: 'portable', name: 'Portable zip', who: 'Nothing to install. Unzip it where you like and run OpenDownloadManager.exe.' },
+  { kind: 'edge', name: 'Extension for Edge', who: 'You probably don’t need this: the app already brings it. This one also puts the button on YouTube videos.' },
+  { kind: 'chrome', name: 'Extension for Chrome', who: 'The same for Chrome, Brave, Vivaldi and Opera, but without the button on YouTube videos.' },
+] as { kind: Kind; name: string; who: string }[]).filter((o) => f(o.kind));
+const sums = (['setup', 'portable', 'edge', 'chrome'] as Kind[]).map(f).filter((a) => a?.sha256);
+---
+<Base title="Get Open Download Manager for Windows, free" description="Download the free app for Windows 10 and 11. No account and no ads. See what to do when Windows warns you, how to add it to your browser, and how to check your file.">
+  <div class="w first">
+    <div>
+      <h1 id="ttl"><span>Get the app.</span> <span>Keep your downloads.</span></h1>
+      <p class="lead" id="sub">Free and open source, for Windows 10 (version 2004 or newer) and Windows 11, 64-bit. No account, no ads, no trial.</p>
+      <a class="btn" id="get" href={setup?.url ?? r.page}><Icon name="down" /><span>Download the installer</span></a>
+      <p class="sm dim">Version {r.version}, released {day(r.date)}. <a href={url('changelog/')}>What’s new</a></p>
+    </div>
+    <dl class="rows">
+      <div><dt>File</dt><dd class="name">{setup?.name}</dd></div>
+      <div><dt>Size</dt><dd>{size(setup?.size ?? 0)}</dd></div>
+      <div><dt>Installs for</dt><dd>Just you. No administrator rights needed</dd></div>
+      <div><dt>License</dt><dd>GPL-3.0, free to use and share</dd></div>
+    </dl>
+  </div>
+
+  <section class="w" aria-labelledby="where"><h2 id="where" class="sr">Platforms</h2>
+    <ul class="os"><li><b>Windows</b><span>Windows 10 and 11, 64-bit</span></li><li class="soon"><b><Icon name="apple" />macOS</b><span>Coming soon</span></li><li class="soon"><b><Icon name="droid" />Android</b><span>Coming soon</span></li></ul>
+  </section>
+
+  <section class="w" id="next">
+    <h2>Two small steps and you’re set</h2>
+    <ol>
+      <li><div><h3>1. Windows may stop you for a moment</h3><p>That’s expected. The installer isn’t code-signed yet, so Windows doesn’t recognize it. Choose <b>More info</b>, then <b>Run anyway</b>. Want to be sure it’s the real file? <a href="#check">Compare its checksum</a> first.</p></div>
+        <div class="smart" role="img" aria-label="A drawing of the Windows protected your PC window, with More info and Run anyway"><b>Windows protected your PC</b><span>Microsoft Defender SmartScreen prevented an unrecognized app from starting.</span><u>More info</u><div><i>Run anyway</i><i>Don’t run</i></div></div></li>
+      <li><div><h3>2. Let it catch your browser’s downloads</h3><p>When the app first starts, choose <b>Add</b> next to your browser. Its extensions page opens with a folder beside it. Turn on <b>Developer mode</b>, drag the folder onto the page, and you’re done.</p></div>
+        <div class="stage"><AppShot name="welcome-browsers" alt="The welcome step that lists your browsers, each with an Add button." /></div></li>
+    </ol>
+  </section>
+
+  <section class="w" id="files">
+    <h2>Prefer it another way?</h2>
+    <ul class="files">{others.map((o) => <li><div><h3>{o.name}</h3><p>{o.who}</p></div><span>{size(f(o.kind)!.size)}</span><a class="btn soft" href={f(o.kind)!.url}>Download<span class="sr"> {o.name}</span></a></li>)}</ul>
+  </section>
+
+  <section class="w sums" id="check">
+    <div><h2>Make sure it’s the real one</h2><p>Every file has a checksum, a kind of fingerprint. Run this in PowerShell, in your Downloads folder. If the result matches the one here, you have exactly the file we released.</p><code>Get-FileHash .\{setup?.name}</code></div>
+    <dl>{sums.map((a) => <div><dt>{a!.name}</dt><dd><code>{a!.sha256}</code></dd></div>)}</dl>
+  </section>
+  <p class="w old">Need an older version? <a href={`${repo}/releases`}>Every release is on GitHub</a>.</p>
+</Base>
+<script>
+  const $ = (id: string) => document.getElementById(id)!, get = $('get') as HTMLAnchorElement;
+  const ua = navigator.userAgent, other = /Android/i.test(ua) ? 'Android' : /iPhone|iPad/i.test(ua) ? 'your device' : /Macintosh/i.test(ua) ? 'macOS' : '';
+  const asked = new URLSearchParams(location.search).has('start');
+  if (asked) history.replaceState(null, '', location.pathname);
+  if (other) {
+    // nothing here runs on this device, so say so and start nothing
+    $('sub').textContent = `The app runs on Windows for now, not on ${other} yet. You can still get the file here for a Windows PC.`;
+  } else if (asked) {
+    // coming from Home's button: start the installer once; a refresh does not start it again
+    $('ttl').textContent = 'Your download is on its way';
+    $('sub').textContent = 'Nothing after a few seconds? Use the button. Meanwhile, here is what comes next.';
+    get.querySelector('span')!.textContent = 'Download again';
+    setTimeout(() => { location.href = get.href; }, 400);
+  }
+</script>
+<style>
+  .first { display: grid; grid-template-columns: 1fr 440px; gap: 64px; align-items: center; padding: 56px 0 48px; } h1 { font-size: clamp(34px, 4.6vw, 48px); } .lead { font-size: 17px; color: var(--dim); margin: 14px 0 24px; max-width: 46ch; } .first .btn { margin-bottom: 14px; } .first .rows div { grid-template-columns: 110px 1fr; font-size: 15px; } .name { overflow-wrap: anywhere; }
+  .os { display: grid; grid-template-columns: repeat(3, 1fr); border: 1px solid var(--line); border-radius: 9px; background: var(--card); } .os li { padding: 16px 20px; } .os li + li { border-left: 1px solid var(--line); } .os b { display: flex; align-items: center; gap: 8px; font-weight: 600; } .os span { color: var(--dim); font-size: 14.5px; } .soon b { color: var(--dim); }
+  section[id] { padding-top: clamp(56px, 7vw, 80px); } ol { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-top: 28px; } ol li { display: grid; grid-template-rows: 1fr auto; gap: 20px; } ol p, .files p, .sums p { color: var(--dim); margin-top: 4px; } ol p b { color: var(--ink); font-weight: 600; }
+  .smart { background: #0067b8; color: #fff; padding: 26px; border-radius: 9px; height: 284px; display: flex; flex-direction: column; align-items: flex-start; } .smart b { font-size: 23px; font-weight: 400; line-height: 1.25; margin-bottom: 10px; } .smart u { margin-top: 10px; } .smart div { margin: auto 0 0 auto; display: flex; gap: 10px; } .smart i { font-style: normal; padding: 5px 20px; border: 2px solid #fff; } .smart i:first-child { background: #fff; color: #0067b8; font-weight: 600; }
+  .stage { height: 284px; border-radius: 9px; background: var(--stage); overflow: hidden; padding: 22px 0 0 22px; } .stage :global(.shot) { width: 480px; }
+  .files { margin-top: 18px; } .files li { display: grid; grid-template-columns: 1fr auto auto; gap: 28px; align-items: center; padding: 18px 0; border-top: 1px solid var(--line); } .files li:last-child { border-bottom: 1px solid var(--line); } .files li > span { color: var(--dim); font-variant-numeric: tabular-nums; }
+  .sums { display: grid; grid-template-columns: 340px 1fr; gap: 64px; } .sums p { margin: 12px 0 16px; } .sums div > code { display: block; padding: 12px 14px; border-radius: 7px; background: var(--card); box-shadow: inset 0 0 0 1px var(--line); overflow-wrap: anywhere; } .sums dl div { padding: 13px 0; border-top: 1px solid var(--line); } .sums dl div:last-child { border-bottom: 1px solid var(--line); } .sums dt { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; } .sums dd { color: var(--dim); overflow-wrap: anywhere; }
+  .old { padding: 28px 0 80px; color: var(--dim); }
+  @media (max-width: 960px) { .first { gap: 40px; grid-template-columns: 1fr 1fr; } .sums { grid-template-columns: 1fr; gap: 28px; } }
+  @media (max-width: 760px) { .first, ol { grid-template-columns: 1fr; } .first { padding: 32px 0 36px; gap: 30px; } .files li { grid-template-columns: 1fr auto; gap: 12px 20px; } .files li div { grid-column: 1/-1; } .os li { padding: 12px 14px; } .smart { height: auto; gap: 4px; } .smart div { margin-top: 24px; } }
+  @media (max-width: 500px) { .os { grid-template-columns: 1fr; } .os li { display: flex; justify-content: space-between; align-items: center; } .os li + li { border-left: 0; border-top: 1px solid var(--line); } }
+</style>
