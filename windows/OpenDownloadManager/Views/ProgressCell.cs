@@ -23,8 +23,7 @@ namespace OpenDownloadManager.Views;
 /// </list>
 /// Colours follow the state (accent, amber when paused, red when failed, green when done) or the
 /// file type, and the fill strength. Motion follows the Animation setting and Windows' "Animation
-/// effects". The row template's DataContext is the download; a cell whose Tag names a style
-/// (Settings' previews) keeps that style.
+/// effects". The row template's DataContext is the download.
 /// </summary>
 public sealed partial class ProgressCell : Grid
 {
@@ -99,25 +98,8 @@ public sealed partial class ProgressCell : Grid
         MaxLines = 1,
     };
 
-    /// <summary>
-    /// The column's shape (ring, bar or text) and look (dots, solid, glass or stripes). A cell whose
-    /// Tag is "shape:look" (Settings' tiles) keeps those; "*" takes the setting, and a tile showing a
-    /// look while the column shows text shows it as a bar.
-    /// </summary>
-    private (string Shape, string Look) Spec
-    {
-        get
-        {
-            var shape = ViewSettings.Current.ColumnProgress;
-            var look = ViewSettings.Current.ColumnLook;
-            if (Tag is string tag && tag.Split(':') is [var s, var l])
-            {
-                shape = s != "*" ? s : shape == "text" ? "bar" : shape;
-                if (l != "*") look = l;
-            }
-            return (shape, look);
-        }
-    }
+    /// <summary>The column's shape (ring, bar or text) and look (dots, solid, acrylic or stripes).</summary>
+    private static (string Shape, string Look) Spec => (ViewSettings.Current.ColumnProgress, ViewSettings.Current.ColumnLook);
 
     private void Resume()
     {
@@ -224,6 +206,8 @@ public sealed partial class ProgressCell : Grid
         return item.IsActive ? null : 0;
     }
 
+    private static byte Lit(byte channel) => (byte)(channel + (255 - channel) * 0.55);
+
     private void PaintRing(DownloadItem item, string look)
     {
         // A small ring, the size of an icon; the words beside it carry the number.
@@ -237,13 +221,18 @@ public sealed partial class ProgressCell : Grid
         _track.StrokeThickness = _arc.StrokeThickness = thickness;
         _track.Stroke = new SolidColorBrush(Alpha(Ink, ThemeColors.IsDark ? 0.18 : 0.13));
         var strong = Alpha(color, 0.45 + 0.55 * k);
-        // The look on a ring: glass shades it top to bottom, stripes cut it into segments, dots into dots.
-        _arc.Stroke = look == "glass"
+        // The look on a ring: acrylic catches the light at the top left, stripes cut it into segments, dots into dots.
+        _arc.Stroke = look == RowFill.Acrylic
             ? new LinearGradientBrush
             {
                 StartPoint = new Windows.Foundation.Point(0, 0),
-                EndPoint = new Windows.Foundation.Point(0, 1),
-                GradientStops = { new GradientStop { Color = strong, Offset = 0 }, new GradientStop { Color = Alpha(color, 0.4 * k), Offset = 1 } },
+                EndPoint = new Windows.Foundation.Point(1, 1),
+                GradientStops =
+                {
+                    new GradientStop { Color = Color.FromArgb(strong.A, Lit(color.R), Lit(color.G), Lit(color.B)), Offset = 0.1 },
+                    new GradientStop { Color = strong, Offset = 0.55 },
+                    new GradientStop { Color = Alpha(color, 0.35 + 0.3 * k), Offset = 1 },
+                },
             }
             : new SolidColorBrush(strong);
         foreach (var shape in new Shape[] { _track, _arc })

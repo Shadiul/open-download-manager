@@ -1,6 +1,7 @@
 ﻿using System.Numerics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Microsoft.UI;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
@@ -38,6 +39,15 @@ public static class RowFill
     private static readonly ConditionalWeakTable<Grid, State> States = [];
     private static readonly Dictionary<(Color, int, bool, double), ImageBrush> Images = [];
 
+    /// <summary>The acrylic look. Its saved name is from when it was a plain fade called Glass.</summary>
+    public const string Acrylic = "glass";
+
+    /// <summary>Acrylic's fill fades out over this many view pixels, in this many steps.</summary>
+    private const float SoftEnd = 28;
+    private const int SoftSteps = 14;
+
+    private static readonly Dictionary<(Color, int, double, int, double, bool, bool), ImageBrush> Acrylics = [];
+
     private static readonly Windows.UI.ViewManagement.UISettings Ui = new();
 
     /// <summary>Windows' "Animation effects" (Accessibility, Visual effects) is on.</summary>
@@ -56,18 +66,11 @@ public static class RowFill
     /// </summary>
     public static Brush LineBrush(string look, Color color, double strength, int height, double scale) => look switch
     {
-        "glass" => VerticalBrush(Alpha(color, Math.Min(1, 0.95 * strength)), Alpha(color, 0.45 * strength)),
+        Acrylic => AcrylicImage(color, height, scale, 0, Math.Min(1, 0.55 + 0.35 * strength), line: true),
         "stripes" => StripeImage(color, height, scale, Math.Min(1, 0.9 * strength), 0.35 * strength),
         // Every dot at full strength: on a line this thin the LED-like variation only looks faint.
         "dots" => DotImage(Alpha(color, Math.Min(1, 0.6 + 0.4 * strength)), height, even: true, scale),
         _ => new SolidColorBrush(Alpha(color, Math.Min(1, 0.45 + 0.55 * strength))),
-    };
-
-    private static LinearGradientBrush VerticalBrush(Color top, Color bottom) => new()
-    {
-        StartPoint = new Windows.Foundation.Point(0, 0),
-        EndPoint = new Windows.Foundation.Point(0, 1),
-        GradientStops = { new GradientStop { Color = top, Offset = 0 }, new GradientStop { Color = bottom, Offset = 1 } },
     };
 
     public static void Attach(Grid root)
@@ -159,6 +162,66 @@ public static class RowFill
         return Images[key] = new ImageBrush { ImageSource = bitmap, Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Center };
     }
 
+    /// <summary>
+    /// Acrylic, drawn: a translucent tint that drifts between lighter and deeper patches, as if
+    /// something blurred lay behind it, with a fine grain and a lit top edge. A row has only the plain
+    /// list behind it, so a real AcrylicBrush has nothing to blur there and comes out as a flat colour.
+    /// <paramref name="variant"/> moves the patches, so neighbouring rows differ. A line (an underline
+    /// or the column's bar) is too thin for patches: it keeps the edge and the grain.
+    /// </summary>
+    private static ImageBrush AcrylicImage(Color color, int height, double scale, int variant, double strength, bool line)
+    {
+        var dark = ThemeColors.IsDark;
+        var key = (color, height, scale, variant, strength, line, dark);
+        if (Acrylics.TryGetValue(key, out var cached)) return cached;
+        int w = (int)Math.Ceiling(Width * scale), h = Math.Max(1, (int)Math.Ceiling(height * scale));
+        var edge = Math.Max(1, (int)Math.Round(scale));
+
+        // The patches: a few slow slanted waves. cos(x + y) from one table per axis keeps this quick.
+        (double Length, double Slant, double Weight)[] waves = [(310, 0.9, 0.45), (173, -1.3, 0.33), (97, 1.1, 0.22)];
+        var across = new (double Cos, double Sin)[waves.Length, w];
+        var down = new (double Cos, double Sin)[waves.Length, h];
+        for (var n = 0; n < waves.Length; n++)
+        {
+            for (var x = 0; x < w; x++) across[n, x] = Math.SinCos(2 * Math.PI * x / (waves[n].Length * scale) + variant * 2.4 + n) is var (sin, cos) ? (cos, sin) : default;
+            for (var y = 0; y < h; y++) down[n, y] = Math.SinCos(waves[n].Slant * y / (h * 0.6)) is var (sin, cos) ? (cos, sin) : default;
+        }
+
+        var pixels = new byte[w * h * 4];
+        for (var y = 0; y < h; y++)
+        {
+            for (var x = 0; x < w; x++)
+            {
+                var patch = 0.0;
+                if (!line)
+                    for (var n = 0; n < waves.Length; n++)
+                        patch += waves[n].Weight * (across[n, x].Cos * down[n, y].Cos - across[n, x].Sin * down[n, y].Sin);
+                var g = (uint)(x * 73856093) ^ (uint)(y * 19349663);
+                g ^= g >> 13; g *= 0x5bd1e995; g ^= g >> 15;
+                var grain = g % 1000 / 500.0 - 1;
+
+                // Lighter patches lean to white, deeper ones carry more of the colour.
+                var white = line ? 0 : 0.22 * Math.Max(0, -patch);
+                var alpha = strength * (line ? 1 : 1 + 0.38 * patch);
+                white += grain * (line ? 0.05 : dark ? 0.06 : 0.10);
+                alpha += grain * (line ? 0 : dark ? 0.014 : 0.018);
+                if (y < edge)
+                {
+                    white = line ? 0.5 : dark ? 0.55 : 0.85;
+                    alpha = line ? strength : Math.Max(alpha, dark ? 0.36 : 0.8);
+                }
+                // Text lies on the row: never so strong that it gets hard to read.
+                alpha = Math.Clamp(alpha, 0, line ? 1 : y < edge ? 0.8 : dark ? 0.42 : 0.43);
+                byte Channel(byte value) => (byte)(alpha * Math.Clamp(white >= 0 ? value + (255 - value) * white : value * (1 + white), 0, 255));
+                var i = (y * w + x) * 4;
+                pixels[i] = Channel(color.B); pixels[i + 1] = Channel(color.G); pixels[i + 2] = Channel(color.R); pixels[i + 3] = (byte)(alpha * 255);
+            }
+        }
+        var bitmap = new WriteableBitmap(w, h);
+        using (var stream = bitmap.PixelBuffer.AsStream()) stream.Write(pixels, 0, pixels.Length);
+        return Acrylics[key] = new ImageBrush { ImageSource = bitmap, Stretch = Stretch.UniformToFill, AlignmentX = AlignmentX.Left, AlignmentY = AlignmentY.Center };
+    }
+
     private static Color Alpha(Color c, double a) => Color.FromArgb((byte)Math.Round(255 * Math.Clamp(a, 0, 1)), c.R, c.G, c.B);
 
     private sealed class State
@@ -168,7 +231,8 @@ public static class RowFill
         private readonly Grid _lit;
         private readonly Compositor _compositor;
         private readonly InsetClip _clip, _wideClip, _coreClip;
-        private readonly CompositionPropertySet _sweep, _pass2;
+        private readonly CompositionPropertySet _sweep, _pass2, _front;
+        private Grid? _tail;
         private readonly CompositionEasingFunction _ease;
         private DownloadItem? _item;
         private bool _placed, _live, _sweeping;
@@ -184,6 +248,12 @@ public static class RowFill
             _compositor = visual.Compositor;
             _clip = _compositor.CreateInsetClip();
             visual.Clip = _clip;
+            // R: how far the progress front is from the row's right edge. S: how long the fill's soft
+            // end is (0 for a sharp one, see SoftenEnd); the lit part stops where it starts.
+            _front = _compositor.CreatePropertySet();
+            _front.InsertScalar("R", 0);
+            _front.InsertScalar("S", 0);
+            _front.InsertScalar("P", 1); // screen pixels per view pixel
             _ease = _compositor.CreateCubicBezierEasingFunction(new Vector2(0.2f, 0f), new Vector2(0f, 1f));
 
             // The sweep's position X and the row's width W drive both layers' clips, so the bright
@@ -201,12 +271,14 @@ public static class RowFill
             ElementCompositionPreview.SetIsTranslationEnabled(_wide, true);
             ElementCompositionPreview.SetIsTranslationEnabled(_core, true);
             // The band heads for the progress front as it is at every frame (the lit part's clip),
-            // not as it was when the pass began, so it always arrives at the front.
-            var follow = _compositor.CreateExpressionAnimation($"Lerp({-Band / 2}, s.W - c.RightInset + p.E, p.P)");
+            // not as it was when the pass began, so it always arrives at the front;
+            // before a soft end it stops short, or the end would cut its glow off.
+            var follow = _compositor.CreateExpressionAnimation($"Lerp({-Band / 2}, s.W - f.R - f.S * 3.6 + p.E, p.P)");
             follow.SetReferenceParameter("s", _sweep);
-            follow.SetReferenceParameter("c", _clip);
+            follow.SetReferenceParameter("f", _front);
             follow.SetReferenceParameter("p", _pass2);
             _sweep.StartAnimation("X", follow);
+            Follow(_clip, nameof(InsetClip.RightInset), $"s.W - {EndAt(1)}");
 
             root.DataContextChanged += (_, _) => Bind();
             root.SizeChanged += (_, _) => { Paint(); Place(animate: false); Sweep(); };
@@ -225,6 +297,50 @@ public static class RowFill
             clip.StartAnimation(nameof(InsetClip.LeftInset), left);
             clip.StartAnimation(nameof(InsetClip.RightInset), right);
             return clip;
+        }
+
+        private void Follow(CompositionObject target, string property, string expression)
+        {
+            var follow = _compositor.CreateExpressionAnimation(expression);
+            follow.SetReferenceParameter("f", _front);
+            follow.SetReferenceParameter("s", _sweep);
+            target.StartAnimation(property, follow);
+        }
+
+        /// <summary>Where a part of the soft end lies: 1 is its start, 0 the progress front. On whole
+        /// screen pixels, or two slices would both cover the pixel they share and draw a line there.</summary>
+        private static string EndAt(double part) => FormattableString.Invariant($"Round((s.W - f.R - f.S * {part:0.#####}) * f.P) / f.P");
+
+        /// <summary>
+        /// Acrylic fades out at the progress front instead of stopping dead. The fade is a row of thin
+        /// slices of the fill itself, each fainter than the last, so its grain runs on through them.
+        /// They follow the front on the compositor, like the lit part.
+        /// </summary>
+        private void SoftenEnd(bool soft)
+        {
+            if (!soft)
+            {
+                if (_tail is not null) _tail.Visibility = Visibility.Collapsed;
+                return;
+            }
+            if (_tail is null)
+            {
+                _tail = new Grid { IsHitTestVisible = false };
+                for (var n = 0; n < SoftSteps; n++)
+                {
+                    var slice = new Border { Opacity = 1 - (n + 0.5) / SoftSteps };
+                    var clip = _compositor.CreateInsetClip();
+                    ElementCompositionPreview.GetElementVisual(slice).Clip = clip;
+                    Follow(clip, nameof(InsetClip.LeftInset), $"Max(0, {EndAt(1 - (double)n / SoftSteps)})");
+                    Follow(clip, nameof(InsetClip.RightInset), $"s.W - {EndAt(1 - (double)(n + 1) / SoftSteps)}");
+                    _tail.Children.Add(slice);
+                }
+                _root.Children.Add(_tail);
+            }
+            _tail.Visibility = Visibility.Visible;
+            _tail.Height = _lit.Height;
+            _tail.VerticalAlignment = _lit.VerticalAlignment;
+            foreach (var slice in _tail.Children.OfType<Border>()) slice.Background = _lit.Background;
         }
 
         public void Resume()
@@ -288,25 +404,8 @@ public static class RowFill
             _ => ThemeColors.Accent,
         };
 
-        /// <summary>
-        /// The row's shape (bar, underline or none) and look (dots, solid, glass or stripes). A row
-        /// whose Tag is "shape:look" (Settings' tiles) keeps those; "*" takes the setting, and a tile
-        /// showing a look when rows are off shows it as a bar.
-        /// </summary>
-        private (string Shape, string Look) Spec
-        {
-            get
-            {
-                var shape = ViewSettings.Current.RowProgress;
-                var look = ViewSettings.Current.RowLook;
-                if (_root.Tag is string tag && tag.Split(':') is [var s, var l])
-                {
-                    shape = s != "*" ? s : shape == "none" ? "bar" : shape;
-                    if (l != "*") look = l;
-                }
-                return (shape, look);
-            }
-        }
+        /// <summary>The row's shape (bar, underline or none) and look (dots, solid, acrylic or stripes).</summary>
+        private static (string Shape, string Look) Spec => (ViewSettings.Current.RowProgress, ViewSettings.Current.RowLook);
 
         private static double Strength => ViewSettings.Current.FillStrength switch { "subtle" => 0.6, "vivid" => 1.5, _ => 1.0 };
 
@@ -333,7 +432,7 @@ public static class RowFill
                 layer.VerticalAlignment = underline ? VerticalAlignment.Bottom : VerticalAlignment.Stretch;
                 layer.Visibility = shape == "none" ? Visibility.Collapsed : Visibility.Visible;
             }
-            if (shape == "none") return;
+            if (shape == "none") { SoftenEnd(false); return; }
 
             if (underline)
             {
@@ -344,6 +443,7 @@ public static class RowFill
                     ? DotImage(Alpha(ink, dark ? 0.22 : 0.16), h, even: true, scale)
                     : new SolidColorBrush(Alpha(ink, 0.10));
                 UseSoftBand(true, Color.FromArgb(120, 255, 255, 255), Color.FromArgb(200, 255, 255, 255));
+                SoftenEnd(look == Acrylic);
                 return;
             }
 
@@ -354,10 +454,11 @@ public static class RowFill
                     _unlit.Background = new SolidColorBrush(Alpha(ink, 0.035));
                     UseSoftBand(true, Alpha(color, 0.16 * k), Alpha(color, 0.26 * k));
                     break;
-                case "glass":
-                    _lit.Background = Vertical(Alpha(color, (dark ? 0.34 : 0.26) * k), Alpha(color, 0.08 * k));
-                    _unlit.Background = Vertical(Alpha(ink, 0.04), Alpha(ink, 0.01));
-                    UseSoftBand(true, Alpha(color, 0.18 * k), Alpha(color, 0.30 * k));
+                case Acrylic:
+                    _lit.Background = AcrylicImage(color, height, scale, (int)(_item.Id % 2), (dark ? 0.27 : 0.25) * k, line: false);
+                    _unlit.Background = new SolidColorBrush(Alpha(ink, 0.035));
+                    // Light glancing off the surface.
+                    UseSoftBand(true, Alpha(Colors.White, dark ? 0.08 : 0.28), Alpha(Colors.White, dark ? 0.14 : 0.42));
                     break;
                 case "stripes":
                     _lit.Background = StripeImage(color, height, scale, (dark ? 0.30 : 0.22) * k, (dark ? 0.14 : 0.09) * k);
@@ -373,6 +474,7 @@ public static class RowFill
                     _core.Background = DotImage(Alpha(color, 120 / 255.0 * k), height, even: true, scale);
                     break;
             }
+            SoftenEnd(look == Acrylic);
         }
 
         /// <summary>
@@ -415,30 +517,28 @@ public static class RowFill
             }
         }
 
-        private static LinearGradientBrush Vertical(Color top, Color bottom) => new()
-        {
-            StartPoint = new Windows.Foundation.Point(0, 0),
-            EndPoint = new Windows.Foundation.Point(0, 1),
-            GradientStops = { new GradientStop { Color = top, Offset = 0 }, new GradientStop { Color = bottom, Offset = 1 } },
-        };
-
         private void Place(bool animate)
         {
             var width = _root.ActualWidth;
             if (_item is null || width <= 0) return;
             var f = Math.Clamp(_item.FillScale.X, 0, 1);
             var inset = (float)(width * (1 - f));
+            _sweep.InsertScalar("W", (float)width);
+            _front.InsertScalar("P", (float)(_root.XamlRoot?.RasterizationScale ?? 1));
+            // A full row has no front to soften.
+            var soft = Spec.Look == Acrylic && f < 1;
+            _front.InsertScalar("S", soft ? Math.Min(SoftEnd, (float)(width * f)) : 0);
             if (animate && _placed)
             {
                 var clipMove = _compositor.CreateScalarKeyFrameAnimation();
                 clipMove.InsertKeyFrame(1, inset, _ease);
                 clipMove.Duration = Glide;
-                _clip.StartAnimation(nameof(InsetClip.RightInset), clipMove);
+                _front.StartAnimation("R", clipMove);
             }
             else
             {
-                _clip.StopAnimation(nameof(InsetClip.RightInset));
-                _clip.RightInset = inset;
+                _front.StopAnimation("R");
+                _front.InsertScalar("R", inset);
             }
             _placed = true;
         }

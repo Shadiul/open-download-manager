@@ -3,6 +3,8 @@ using System.Text.Json.Nodes;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using OpenDownloadManager.Core;
 using OpenDownloadManager.Models;
@@ -14,8 +16,8 @@ namespace OpenDownloadManager.Views;
 /// <summary>
 /// The settings, as a page of Fluent settings cards in sections, with a bar at the top that jumps
 /// between them. Every change is saved as it is made: engine settings go to the core, app
-/// settings to app-settings.json. Appearance changes show at once in the preview at the top of
-/// that section and in the list behind.
+/// settings to app-settings.json. What changes how a download's row looks sits in one group under a
+/// live preview, which stays in view while that group scrolls (see <see cref="PinPreview"/>).
 /// </summary>
 public sealed partial class SettingsPage : UserControl
 {
@@ -68,10 +70,10 @@ public sealed partial class SettingsPage : UserControl
     private readonly ComboBox _colorBy = new() { Items = { "Download status", "File type" }, MinWidth = 180 };
     private readonly ComboBox _density = new() { Items = { "Compact", "Standard", "Comfortable" }, MinWidth = 180 };
     private readonly GridView _swatches = Picker("Accent colour", followFocus: false);
-    private readonly GridView _rowShape = Picker("Across the row", followFocus: true);
-    private readonly GridView _rowLook = Picker("Row look", followFocus: true);
-    private readonly GridView _columnShape = Picker("In the Progress column", followFocus: true);
-    private readonly GridView _columnLook = Picker("Column look", followFocus: true);
+    private readonly RadioButtons _rowShape = Segments("Progress across the row", RowShapes);
+    private readonly ComboBox _rowLook = LookBox("Row look");
+    private readonly RadioButtons _columnShape = Segments("Progress column", ColumnShapes);
+    private readonly ComboBox _columnLook = LookBox("Column look");
     private readonly GridView _appIcon = Picker("App icon", followFocus: true);
 
     // System
@@ -84,6 +86,10 @@ public sealed partial class SettingsPage : UserControl
     private readonly SelectorBar _sections = new();
     private readonly List<(SelectorBarItem Item, FrameworkElement Anchor)> _anchors = [];
     private bool _jumping;
+
+    // The group of row settings and its preview.
+    private readonly StackPanel _rowGroup = new() { Spacing = 4 };
+    private readonly List<(Grid Row, TextBlock[] Texts)> _previewRows = [];
 
     // Progress is shown in two places, each with its own shape and look: across the row (RowFill)
     // and in the Progress column (ProgressCell).
@@ -105,7 +111,7 @@ public sealed partial class SettingsPage : UserControl
     [
         ("dots", "Dot matrix", "Lit dots, like an LED panel."),
         ("solid", "Solid", "One flat colour."),
-        ("glass", "Glass", "Colour that fades from top to bottom."),
+        (RowFill.Acrylic, "Acrylic", "Frosted, see-through colour with a fine grain and a soft end."),
         ("stripes", "Stripes", "Diagonal stripes, or a ring in segments."),
     ];
 
@@ -189,7 +195,6 @@ public sealed partial class SettingsPage : UserControl
 
         // ----- Appearance -----
         Section(page, "Appearance", "\uE790");
-        page.Children.Add(Preview());
         page.Children.Add(Card("\uE793", "Theme", null, _theme));
         page.Children.Add(Card("\uE8B9", "App icon",
             AppPaths.IsDev
@@ -197,13 +202,17 @@ public sealed partial class SettingsPage : UserControl
                 : "For the windows, the taskbar, Alt+Tab and the Start menu and desktop shortcuts. The icon of the app's .exe file itself stays Orbit.",
             null, extra: _appIcon));
         page.Children.Add(Card("\uE790", "Accent colour", "For buttons, switches, selection and the rows.", null, extra: _swatches));
-        page.Children.Add(Card("\uE7F4", "Window material", "Mica takes on the desktop's colours; Acrylic shows it through, blurred.", _backdrop));
-        page.Children.Add(Card("\uE9D9", "Progress across the row", "Each download's row fills as it goes.", null, extra: PickerPair(_rowShape, _rowLook)));
-        page.Children.Add(Card("\uF16A", "Progress in the Progress column", "A ring or a bar beside the percentage.", null, extra: PickerPair(_columnShape, _columnLook)));
-        page.Children.Add(Card("\uE945", "Animation", "A band of light that moves along downloading rows.", _animation));
-        page.Children.Add(Card("\uE706", "Fill strength", "How strongly rows are tinted.", _strength));
-        page.Children.Add(Card("\uE8EC", "Colour rows by", "File type gives video, music, documents, programs and archives each a colour.", _colorBy));
-        page.Children.Add(Card("\uE8FD", "Density", "How much space each download takes in the list.", _density));
+        page.Children.Add(Card("\uE7F4", "Window material", "The background of the app's windows. Mica takes on the desktop's colours; Acrylic blurs whatever is behind the window.", _backdrop));
+        Subhead(page, "Download rows");
+        var preview = Preview();
+        _rowGroup.Children.Add(preview);
+        _rowGroup.Children.Add(Card("\uE9D9", "Progress across the row", null, Pair(_rowShape, _rowLook)));
+        _rowGroup.Children.Add(Card("\uF16A", "Progress column", null, Pair(_columnShape, _columnLook)));
+        _rowGroup.Children.Add(Card("\uE945", "Animation", "A band of light that moves along downloading rows.", _animation));
+        _rowGroup.Children.Add(Card("\uE706", "Fill strength", "How strongly rows are tinted.", _strength));
+        _rowGroup.Children.Add(Card("\uE8EC", "Colour rows by", "File type gives video, music, documents, programs and archives each a colour.", _colorBy));
+        _rowGroup.Children.Add(Card("\uE8FD", "Density", "How much space each download takes in the list.", _density));
+        page.Children.Add(_rowGroup);
 
         // ----- Video -----
         var openTools = new Button { Content = "Open folder" };
@@ -234,6 +243,7 @@ public sealed partial class SettingsPage : UserControl
         var content = new Grid { Padding = new Thickness(24, 0, 24, 32), Background = new SolidColorBrush(Colors.Transparent), Children = { page } };
         content.PointerPressed += (_, e) => e.Handled = true;
         _scroller.Content = content;
+        PinPreview(preview, content);
         _scroller.ViewChanged += (_, _) => FollowScroll();
         _sections.SelectionChanged += (_, _) => JumpToSection();
 
@@ -258,7 +268,6 @@ public sealed partial class SettingsPage : UserControl
 
         Load();
         BuildSwatches();
-        BuildProgressPickers();
         SyncSwatches();
         SyncProgressPickers();
         BuildAppIcons();
@@ -267,7 +276,7 @@ public sealed partial class SettingsPage : UserControl
 
         // Accent or style changed elsewhere (or Windows' accent): move the selection to match.
         Listen(true);
-        Loaded += (_, _) => { Listen(true); SyncSwatches(); SyncProgressPickers(); SyncAppIcon(); };
+        Loaded += (_, _) => { Listen(true); SyncSwatches(); SyncProgressPickers(); SyncAppIcon(); SizePreview(); };
         Unloaded += (_, _) => Listen(false);
 
         AfterDownload.QueueActionChanged += OnQueueActionChanged;
@@ -314,7 +323,7 @@ public sealed partial class SettingsPage : UserControl
     /// <summary>
     /// A Fluent settings card: icon, title and description on the left, the control on the right.
     /// <paramref name="wide"/> puts the control under the text instead; <paramref name="extra"/>
-    /// adds something below the whole card's first line (swatches, tiles, a dependent option).
+    /// adds something below the whole card's first line (swatches, icons, a dependent option).
     /// </summary>
     private static Border Card(string glyph, string title, string? description, FrameworkElement? control, bool wide = false, FrameworkElement? extra = null)
     {
@@ -395,7 +404,7 @@ public sealed partial class SettingsPage : UserControl
         _jumping = false;
     }
 
-    // ----- appearance: preview, swatches, style tiles -----
+    // ----- appearance: preview, swatches, progress -----
 
     private static DownloadItem Sample(ulong id, string name, string state, double progress, long size, long speed = 0) =>
         DownloadItem.From(new JsonObject
@@ -411,45 +420,100 @@ public sealed partial class SettingsPage : UserControl
         });
 
     /// <summary>A few rows drawn the way the list draws them, so every change shows here at once.</summary>
-    private static Border Preview()
+    private Border Preview()
     {
         var rows = new StackPanel { Spacing = 4 };
         rows.Children.Add(PreviewRow(Sample(900001, "ubuntu-24.04.3-desktop-amd64.iso", "downloading", 0.64, 6_250_000_000, 18_400_000)));
         rows.Children.Add(PreviewRow(Sample(900002, "Big Buck Bunny 60fps 4K.mp4", "downloading", 0.37, 288_700_000, 9_200_000)));
         rows.Children.Add(PreviewRow(Sample(900003, "holiday-photos.zip", "paused", 0.48, 912_000_000)));
-        rows.Children.Add(PreviewRow(Sample(900004, "quarterly-report.pdf", "finishing", 1, 4_200_000)));
-        return new Border
+        SizePreview();
+        var card = new Border
         {
             Child = new StackPanel
             {
-                Spacing = 10,
-                Children =
-                {
-                    new TextBlock { Text = "Preview", Style = ThemedStyles.Text(caption: true, secondary: true) },
-                    rows,
-                },
+                Spacing = 6,
+                Children = { new TextBlock { Text = "Preview", Style = ThemedStyles.Text(caption: true, secondary: true) }, rows },
             },
-            Padding = new Thickness(16, 12, 16, 14),
+            Padding = new Thickness(16, 8, 16, 12),
             CornerRadius = new CornerRadius(8),
             BorderThickness = new Thickness(1),
             Style = ThemedStyles.Card(),
-            Margin = new Thickness(0, 0, 0, 4),
+        };
+        // Cards are see-through; this one needs a solid back, as the settings scroll away behind it.
+        return new Border { Child = card, CornerRadius = new CornerRadius(8), Style = ThemedStyles.Get("Border", null, ("Background", "SolidBackgroundFillColorTertiaryBrush")) };
+    }
+
+    /// <summary>The rows take the list's density. A short window leaves out the last one, so the
+    /// pinned preview does not crowd out the settings.</summary>
+    private void SizePreview()
+    {
+        var view = ViewSettings.Current;
+        foreach (var (row, texts) in _previewRows)
+        {
+            row.Height = view.RowHeight;
+            foreach (var text in texts) text.FontSize = view.RowFontSize;
+        }
+        _previewRows[^1].Row.Visibility = _scroller.ActualHeight is > 0 and < 480 ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Keeps the preview at the top of the page while its group scrolls past. The composition engine
+    /// moves it with the scroll itself, so it does not lag behind.
+    /// </summary>
+    private void PinPreview(Border preview, UIElement content)
+    {
+        const float gap = 8;
+        Canvas.SetZIndex(preview, 1);
+        ElementCompositionPreview.SetIsTranslationEnabled(preview, true);
+        var visual = ElementCompositionPreview.GetElementVisual(preview);
+        var follow = visual.Compositor.CreateExpressionAnimation("Clamp(gap - scroll.Translation.Y - top, 0, room)");
+        follow.SetReferenceParameter("scroll", ElementCompositionPreview.GetScrollViewerManipulationPropertySet(_scroller));
+        follow.SetScalarParameter("gap", gap);
+        void Place()
+        {
+            var room = _rowGroup.ActualHeight - preview.ActualHeight;
+            if (room <= 0) return;
+            follow.SetScalarParameter("top", (float)_rowGroup.TransformToVisual(content).TransformPoint(new Windows.Foundation.Point(0, 0)).Y);
+            follow.SetScalarParameter("room", (float)room);
+            visual.StartAnimation("Translation.Y", follow);
+            Shield();
+        }
+        // XAML does not know the preview has moved: without this, a click on it would land on the
+        // setting hidden behind it.
+        void Shield()
+        {
+            var top = _rowGroup.TransformToVisual(_scroller).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+            var covered = Math.Clamp(gap - top, 0, Math.Max(0, _rowGroup.ActualHeight - preview.ActualHeight)) + preview.ActualHeight;
+            foreach (var card in _rowGroup.Children.OfType<FrameworkElement>())
+                if (card != preview) card.IsHitTestVisible = card.ActualOffset.Y + card.ActualHeight / 2 > covered;
+        }
+        _scroller.ViewChanged += (_, _) => Shield();
+        ((FrameworkElement)content).SizeChanged += (_, _) => Place();
+        _rowGroup.SizeChanged += (_, _) => Place();
+        preview.SizeChanged += (_, _) => Place();
+        _scroller.SizeChanged += (_, _) => SizePreview();
+        // A setting reached with the keyboard scrolls to below the preview, not behind it.
+        _rowGroup.BringIntoViewRequested += (_, e) =>
+        {
+            var above = preview.ActualHeight + 2 * gap;
+            var target = e.TargetRect;
+            e.TargetRect = new Windows.Foundation.Rect(target.X, target.Y - above, target.Width, target.Height + above);
         };
     }
 
     /// <summary>The list's row fill (the same three layers the row template has), with text over it.</summary>
-    private static Grid FillGrid(DownloadItem item, string? style = null)
+    private static Grid FillGrid(DownloadItem item)
     {
-        var fill = new Grid { CornerRadius = new CornerRadius(4), IsHitTestVisible = false, DataContext = item, Tag = style };
+        var fill = new Grid { CornerRadius = new CornerRadius(4), IsHitTestVisible = false, DataContext = item };
         fill.Children.Add(new Border());
         fill.Children.Add(new Grid { Children = { new Border { Visibility = Visibility.Collapsed }, new Border { Visibility = Visibility.Collapsed } } });
         fill.Loaded += (_, _) => RowFill.Attach(fill);
         return fill;
     }
 
-    private static Grid PreviewRow(DownloadItem item)
+    private Grid PreviewRow(DownloadItem item)
     {
-        var row = new Grid { Height = 40, ColumnSpacing = 12, DataContext = item };
+        var row = new Grid { ColumnSpacing = 12, DataContext = item };
         row.Children.Add(FillGrid(item));
         var line = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
         line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -468,10 +532,11 @@ public sealed partial class SettingsPage : UserControl
         Grid.SetColumn(progress, 3);
         line.Children.Add(progress);
         row.Children.Add(line);
+        _previewRows.Add((row, [name, size]));
         return row;
     }
 
-    // The swatches and the style tiles are GridViews: the selection, pointer-over and pressed looks,
+    // The swatches and the app icons are GridViews: the selection, pointer-over and pressed looks,
     // the focus rectangle and arrow keys are the platform's. Changing a setting only moves the
     // selection; nothing is rebuilt, so focus and the scroll position stay where they are.
 
@@ -606,95 +671,54 @@ public sealed partial class SettingsPage : UserControl
         _syncing = false;
     }
 
-    /// <summary>The shape tiles, then "Look" and the look tiles.</summary>
-    private static StackPanel PickerPair(GridView shape, GridView look) => new()
+    /// <summary>A shape and its look, on one line.</summary>
+    private static StackPanel Pair(RadioButtons shape, ComboBox look) => new() { Orientation = Orientation.Horizontal, Spacing = 8, Children = { shape, look } };
+
+    /// <summary>One choice out of a few words, side by side: radio buttons (for the keyboard and
+    /// screen readers) that look like toggle buttons.</summary>
+    private static RadioButtons Segments(string name, (string Value, string Label, string Hint)[] items)
     {
-        Spacing = 4,
-        Children =
+        var group = new RadioButtons { MaxColumns = items.Length, VerticalAlignment = VerticalAlignment.Center };
+        group.Resources["RadioButtonsColumnSpacing"] = 4.0;
+        group.Resources["RadioButtonsTopHeaderMargin"] = new Thickness(0); // there is no header
+        foreach (var (_, label, hint) in items)
         {
-            shape,
-            new TextBlock { Text = "Look", Style = ThemedStyles.Text(caption: true, secondary: true), Margin = new Thickness(0, 6, 0, 2) },
-            look,
-        },
-    };
-
-    private static DownloadItem TileSample(int i) => Sample(910000 + (ulong)i, "sample.iso", "downloading", 0.62, 100_000_000, 5_000_000);
-
-    /// <summary>A small live row in the shape and look a Tag names, with its percentage over it.</summary>
-    private static FrameworkElement RowSample(string tag, int i)
-    {
-        var item = TileSample(i);
-        var sample = new Grid { Height = 34, DataContext = item };
-        sample.Children.Add(FillGrid(item, tag));
-        sample.Children.Add(new TextBlock { Text = "62%", FontSize = 12, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center });
-        return sample;
-    }
-
-    /// <summary>A Progress column cell in the shape and look a Tag names.</summary>
-    private static FrameworkElement ColumnSample(string tag, int i) => new Grid
-    {
-        Height = 34,
-        DataContext = TileSample(i),
-        Children = { new ProgressCell { Tag = tag, HorizontalAlignment = HorizontalAlignment.Stretch } },
-    };
-
-    private void BuildProgressPickers()
-    {
-        var v = ViewSettings.Current;
-        // Shape tiles show the chosen look; look tiles show the chosen shape ("*" in the Tag).
-        Fill(_rowShape, RowShapes, x => RowSample(x + ":*", 0), x => v.RowProgress = x, 3);
-        Fill(_rowLook, Looks, x => RowSample("*:" + x, 1), x => v.RowLook = x, 4);
-        Fill(_columnShape, ColumnShapes, x => ColumnSample(x + ":*", 2), x => v.ColumnProgress = x, 3);
-        Fill(_columnLook, Looks, x => ColumnSample("*:" + x, 3), x => v.ColumnLook = x, 4);
-    }
-
-    private void Fill(GridView view, (string Value, string Label, string Hint)[] items, Func<string, FrameworkElement> sample, Action<string> choose, int columns)
-    {
-        foreach (var (value, label, hint) in items)
-        {
-            var tile = new GridViewItem
+            var segment = new RadioButton
             {
-                Tag = value,
-                HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                VerticalContentAlignment = VerticalAlignment.Stretch,
-                Padding = new Thickness(10, 10, 10, 8),
-                Margin = new Thickness(0, 0, 8, 8),
-                Content = new StackPanel
-                {
-                    Spacing = 8,
-                    Children = { sample(value), new TextBlock { Text = label, Style = ThemedStyles.Text(caption: true, secondary: false) } },
-                },
+                Content = label,
+                Style = Res<Style>("DefaultToggleButtonStyle"),
+                MinWidth = 82,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
             };
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tile, label);
-            ToolTipService.SetToolTip(tile, hint);
-            view.Items.Add(tile);
+            ToolTipService.SetToolTip(segment, hint);
+            group.Items.Add(segment);
         }
-        view.SelectionChanged += (_, _) =>
+        AutomationName(group, name);
+        return group;
+    }
+
+    private static ComboBox LookBox(string name)
+    {
+        var box = new ComboBox { MinWidth = 120, VerticalAlignment = VerticalAlignment.Center };
+        foreach (var (_, label, hint) in Looks)
         {
-            if (_syncing) return;
-            if (view.SelectedItem is GridViewItem { Tag: string value }) choose(value);
-            else DispatcherQueue.TryEnqueue(SyncProgressPickers);
-        };
-        // Equal columns that fill the card; half as many when narrow.
-        void Size(double width)
-        {
-            if (width <= 0 || view.ItemsPanelRoot is not ItemsWrapGrid panel) return;
-            var w = Math.Floor(width / (width >= 640 ? columns : Math.Max(2, columns / 2)));
-            if (double.IsNaN(panel.ItemWidth) || Math.Abs(panel.ItemWidth - w) >= 1) panel.ItemWidth = w;
+            var item = new ComboBoxItem { Content = label };
+            ToolTipService.SetToolTip(item, hint);
+            box.Items.Add(item);
         }
-        view.SizeChanged += (_, e) => Size(e.NewSize.Width);
-        view.Loaded += (_, _) => Size(view.ActualWidth);
+        AutomationName(box, name);
+        return box;
     }
 
     private void SyncProgressPickers()
     {
+        static int Index((string Value, string Label, string Hint)[] items, string value) => Math.Max(0, Array.FindIndex(items, x => x.Value == value));
         var v = ViewSettings.Current;
         _syncing = true;
-        foreach (var (view, value) in new[] { (_rowShape, v.RowProgress), (_rowLook, v.RowLook), (_columnShape, v.ColumnProgress), (_columnLook, v.ColumnLook) })
-        {
-            var tiles = view.Items.OfType<GridViewItem>().ToList();
-            view.SelectedItem = tiles.FirstOrDefault(t => (string)t.Tag == value) ?? tiles[0];
-        }
+        _rowShape.SelectedIndex = Index(RowShapes, v.RowProgress);
+        _rowLook.SelectedIndex = Index(Looks, v.RowLook);
+        _columnShape.SelectedIndex = Index(ColumnShapes, v.ColumnProgress);
+        _columnLook.SelectedIndex = Index(Looks, v.ColumnLook);
         _syncing = false;
         // A look only matters while its place shows progress.
         _rowLook.IsEnabled = v.RowProgress != "none";
@@ -759,6 +783,7 @@ public sealed partial class SettingsPage : UserControl
         else if (e.PropertyName == nameof(ViewSettings.Accent)) SyncSwatches();
         else if (e.PropertyName is nameof(ViewSettings.RowProgress) or nameof(ViewSettings.RowLook)
             or nameof(ViewSettings.ColumnProgress) or nameof(ViewSettings.ColumnLook)) SyncProgressPickers();
+        else if (e.PropertyName == nameof(ViewSettings.IconSize)) SizePreview(); // the last of the three a density change raises
     }
 
     private void Listen(bool on)
@@ -875,6 +900,16 @@ public sealed partial class SettingsPage : UserControl
         var view = ViewSettings.Current;
         _theme.SelectionChanged += (_, _) => { if (!_loading) view.Theme = _theme.SelectedIndex switch { 1 => "light", 2 => "dark", _ => "system" }; };
         _backdrop.SelectionChanged += (_, _) => { if (!_loading) view.Backdrop = _backdrop.SelectedIndex switch { 1 => "micaAlt", 2 => "acrylic", 3 => "solid", _ => "mica" }; };
+        void Choose(Selector? list, RadioButtons? group, (string Value, string Label, string Hint)[] items, Action<string> set)
+        {
+            void Changed(int index) { if (!_loading && !_syncing && index >= 0) set(items[index].Value); }
+            if (list is not null) list.SelectionChanged += (_, _) => Changed(list.SelectedIndex);
+            if (group is not null) group.SelectionChanged += (_, _) => Changed(group.SelectedIndex);
+        }
+        Choose(null, _rowShape, RowShapes, x => view.RowProgress = x);
+        Choose(_rowLook, null, Looks, x => view.RowLook = x);
+        Choose(null, _columnShape, ColumnShapes, x => view.ColumnProgress = x);
+        Choose(_columnLook, null, Looks, x => view.ColumnLook = x);
         _animation.SelectionChanged += (_, _) => { if (!_loading) view.Animation = _animation.SelectedIndex switch { 0 => "off", 2 => "lively", _ => "calm" }; };
         _strength.SelectionChanged += (_, _) => { if (!_loading) view.FillStrength = _strength.SelectedIndex switch { 0 => "subtle", 2 => "vivid", _ => "normal" }; };
         _colorBy.SelectionChanged += (_, _) => { if (!_loading) view.ColorBy = _colorBy.SelectedIndex == 1 ? "type" : "status"; };
