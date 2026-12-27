@@ -162,6 +162,8 @@ public sealed partial class DownloadWindow : Window
         _facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
         _facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foreach (var label in new[] { "Name:", "Time remaining:", "Size remaining:" }) AddFact(label);
+        // A torrent comes from many people at once, and in no chunks to show.
+        if (item.IsTorrent) foreach (var label in new[] { "People:", "Uploaded:" }) AddFact(label);
 
         // ----- more details: one bar for the whole file, and a table of its chunks that scrolls past eight -----
         _detailsToggle = new Button
@@ -402,7 +404,7 @@ public sealed partial class DownloadWindow : Window
         var done = i.IsCompleted;
         var folder = string.IsNullOrEmpty(i.SaveDir) ? "" : System.IO.Path.GetFileName(i.SaveDir.TrimEnd('\\', '/'));
         var host = Uri.TryCreate(i.Url, UriKind.Absolute, out var u) ? u.Host : "";
-        _route.Text = done ? $"Downloaded from {host} to {folder}" : $"Downloading from {host} to {folder}";
+        _route.Text = i.IsTorrent ? $"Downloading a torrent to {folder}" : done ? $"Downloaded from {host} to {folder}" : $"Downloading from {host} to {folder}";
         ToolTipService.SetToolTip(_route, $"{i.Url}\n{i.FilePath ?? i.SaveDir}");
 
         var percent = i.TotalSize is > 0 || done ? $"{i.Progress:0}% complete" : $"{Format.Bytes(i.Downloaded)} downloaded";
@@ -425,6 +427,11 @@ public sealed partial class DownloadWindow : Window
             : i.TotalSize is > 0
             ? $"{Format.Bytes(Math.Max(0, i.TotalSize.Value - i.Downloaded))} ({Format.Bytes(i.TotalSize.Value)})"
             : i.Downloaded > 0 ? $"Unknown ({Format.Bytes(i.Downloaded)} so far)" : "Unknown";
+        if (i.IsTorrent)
+        {
+            _values["People:"].Text = i.State != "downloading" ? "\u2014" : i.Connections == 0 ? "Looking for people who have it\u2026" : $"Connected to {i.PeersText}";
+            _values["Uploaded:"].Text = Format.Bytes(i.Uploaded) + (i.UploadSpeed > 0 ? $" ({Format.Speed(i.UploadSpeed)})" : "");
+        }
         _labels["Size remaining:"].Text = done ? "From:" : "Size remaining:";
         ToolTipService.SetToolTip(_values["Size remaining:"], done ? i.Url : null);
         // A failed download shows what went wrong where the time would be; a finished one, its folder.
@@ -683,10 +690,10 @@ public sealed partial class DownloadWindow : Window
             AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(AppWindow.ClientSize.Width, height));
     }
 
-    /// <summary>The bar alone; or the graph and facts, and the chunks once opened (a video comes in no chunks to show).</summary>
+    /// <summary>The bar alone; or the graph and facts, and the chunks once opened (a video or a torrent comes in no chunks to show).</summary>
     private void ShowSections()
     {
-        var chunks = _item.Kind != "video";
+        var chunks = _item.Kind == "http";
         _bar.Visibility = _expanded ? Visibility.Collapsed : Visibility.Visible;
         _graphSection.Visibility = _facts.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
         _chunksCard.Visibility = _expanded && chunks ? Visibility.Visible : Visibility.Collapsed;
@@ -731,7 +738,7 @@ public sealed partial class DownloadWindow : Window
 
     private async Task Poll()
     {
-        if (_polling || !_expanded) return;
+        if (_polling || !_expanded || _item.IsTorrent) return;
         _polling = true;
         try
         {

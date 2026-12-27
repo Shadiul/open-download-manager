@@ -101,6 +101,10 @@ pub struct Transfer {
     pub external_downloaded: AtomicU64,
     pub external_total: AtomicU64,
     settled: Mutex<Option<Settled>>,
+    /// For torrents, which know their own speed: bytes per second in and out, and bytes sent.
+    pub rate: AtomicU64,
+    pub uploaded: AtomicU64,
+    pub upload_rate: AtomicU64,
     /// Set when a server answered 429 or 503.
     pub throttled: AtomicU32,
     /// This download's own speed limit; the manager can change it while it runs.

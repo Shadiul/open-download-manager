@@ -41,6 +41,8 @@ impl Harness {
                 tools_dir: dir.path().join("tools"),
                 listen,
                 endpoint,
+                metered: false,
+                torrents_local: true,
             },
             sink,
         )
@@ -156,6 +158,8 @@ fn pause_survives_a_restart_and_resumes() {
             tools_dir: dir_path.join("tools"),
             listen: false,
             endpoint: None,
+            metered: false,
+            torrents_local: true,
         },
         sink,
     )

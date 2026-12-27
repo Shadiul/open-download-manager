@@ -54,6 +54,12 @@ public sealed partial class SettingsPage : UserControl
     private readonly TextBlock _hostStatus = new() { TextWrapping = TextWrapping.Wrap };
     private readonly TextBlock _toolsStatus = new() { TextWrapping = TextWrapping.Wrap };
 
+    // Torrents
+    private readonly ComboBox _share = new() { Items = { "Keep sharing", "Stop sharing" }, MinWidth = 180 };
+    private readonly NumberBox _upload = Number(0, 10_000_000);
+    private readonly ComboBox _uploadUnit = new() { Items = { "MB/s", "KB/s" }, SelectedIndex = 1, MinWidth = 100 };
+    private readonly ToggleSwitch _openPort = Switch();
+
     // Appearance
     private readonly ComboBox _theme = new() { Items = { "Use system setting", "Light", "Dark" }, MinWidth = 180 };
     private readonly ComboBox _backdrop = new() { Items = { "Mica", "Mica Alt", "Acrylic", "Solid" }, MinWidth = 180 };
@@ -169,6 +175,18 @@ public sealed partial class SettingsPage : UserControl
         page.Children.Add(Card("\uE8A7", "Ask before each browser download", "Shows the file name, size and folder; the download starts meanwhile.", _confirm));
         page.Children.Add(Card("\uE9D9", "Open a progress window for each download", "Like IDM. You can close it; the download carries on.", _progressWindows));
 
+        // ----- Torrents -----
+        AutomationName(_upload, "Upload limit");
+        AutomationName(_uploadUnit, "Upload limit unit");
+        var chooseApp = new Button { Content = "Choose in Windows" };
+        chooseApp.Click += (_, _) => TorrentRegistration.OpenWindowsSettings();
+        Section(page, "Torrents", "\uE716");
+        page.Children.Add(Card("\uE898", "When a torrent finishes", "Sharing sends pieces of the file to other people who want it, for as long as the app runs. They can see your IP address. On a metered connection, sharing pauses.", _share));
+        page.Children.Add(Card("\uEC4A", "Upload limit", "For all torrents together. 0 means no limit; the lowest is 16 KB/s.",
+            new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _upload, _uploadUnit } }));
+        page.Children.Add(Card("\uE968", "Open a port on the router", "Lets more people connect, which can make torrents faster. While torrents run, this PC can then be reached from the internet on that port.", _openPort));
+        page.Children.Add(Card("\uE8E5", "Open torrents from Windows with this app", "For .torrent files, and magnet links on web pages. Your choice in Windows stays until you change it.", chooseApp));
+
         // ----- Appearance -----
         Section(page, "Appearance", "\uE790");
         page.Children.Add(Preview());
@@ -257,6 +275,8 @@ public sealed partial class SettingsPage : UserControl
     }
 
     private static T Res<T>(string key) where T : class => (T)Application.Current.Resources[key];
+
+    private static void AutomationName(DependencyObject control, string name) => Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(control, name);
 
     private static ToggleSwitch Switch() => new() { OnContent = "On", OffContent = "Off", MinWidth = 0 };
 
@@ -772,6 +792,12 @@ public sealed partial class SettingsPage : UserControl
         ShowQueueAction(_settings["whenDone"]?.GetValue<string>() ?? "nothing");
         _updateTools.IsOn = _settings["autoUpdateTools"]?.GetValue<bool>() ?? true;
         _confirm.IsOn = _settings["confirmBrowserDownloads"]?.GetValue<bool>() ?? true;
+        _share.SelectedIndex = _settings["shareTorrents"]?.GetValue<bool>() ?? true ? 0 : 1;
+        var upload = _settings["uploadLimit"]?.GetValue<long>() ?? 500 * 1024;
+        var uploadInMb = upload > 0 && upload % (1024 * 1024) == 0;
+        _uploadUnit.SelectedIndex = uploadInMb ? 0 : 1;
+        _upload.Value = upload / (uploadInMb ? 1024.0 * 1024 : 1024.0);
+        _openPort.IsOn = _settings["torrentOpenPort"]?.GetValue<bool>() ?? false;
 
         _notifications.IsOn = _app.Notifications;
         _afterOpen.IsOn = _app.AfterOpen;
@@ -829,6 +855,10 @@ public sealed partial class SettingsPage : UserControl
         _whenDone.SelectionChanged += (_, _) => Engine(null, null);
         _updateTools.Toggled += Engine;
         _confirm.Toggled += Engine;
+        _share.SelectionChanged += (_, _) => Engine(null, null);
+        _upload.ValueChanged += (_, _) => Engine(null, null);
+        _uploadUnit.SelectionChanged += (_, _) => Engine(null, null);
+        _openPort.Toggled += Engine;
 
         _notifications.Toggled += (_, _) => SaveApp(s => s.Notifications = _notifications.IsOn);
         _afterOpen.Toggled += (_, _) => SaveApp(s => s.AfterOpen = _afterOpen.IsOn);
@@ -897,6 +927,11 @@ public sealed partial class SettingsPage : UserControl
             ["whenDone"] = whenDone,
             ["autoUpdateTools"] = _updateTools.IsOn,
             ["confirmBrowserDownloads"] = _confirm.IsOn,
+            ["shareTorrents"] = _share.SelectedIndex != 1,
+            // An emptied box keeps the saved limit: no limit has to be asked for with 0.
+            ["uploadLimit"] = double.IsNaN(_upload.Value) ? _settings["uploadLimit"]?.GetValue<long>() ?? 500 * 1024
+                : (long)(_upload.Value * (_uploadUnit.SelectedIndex == 0 ? 1024 * 1024 : 1024)),
+            ["torrentOpenPort"] = _openPort.IsOn,
         };
         var before = _settings["whenDone"]?.GetValue<string>();
         var reply = await _core.CallAsync(new { type = "setSettings", settings });

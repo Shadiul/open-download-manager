@@ -58,6 +58,7 @@ public partial class App : Application
                 defaultDownloadDir = AppPaths.DownloadsDir,
                 toolsDir = AppPaths.ToolsDir,
                 listen = true,
+                metered = Network.IsMetered,
                 endpoint = profile is null ? null : $@"\\.\pipe\OpenDownloadManager-{Environment.UserName}-{profile}",
             }, _ui);
         }
@@ -70,6 +71,7 @@ public partial class App : Application
         if (profile is null)
         {
             try { NativeHostRegistration.Register(); } catch { /* shown in Settings as not registered */ }
+            try { TorrentRegistration.Register(); } catch (Exception e) { Log.Error("torrent registration", e); }
             try { StartupRegistration.Apply(Settings.StartWithWindows); } catch { }
         }
 
@@ -81,6 +83,13 @@ public partial class App : Application
         };
         _vm.QueueFinished += OnQueueFinished;
         _vm.NeedsConfirmation += ShowNewDownload;
+        _vm.TorrentOffered += (offer, url, name) => ShowNewTorrent(url, offer, name);
+        Network.MeteredChanged += () => _ui.TryEnqueue(() =>
+        {
+            _ = _core?.CallAsync(new { type = "setMetered", metered = Network.IsMetered });
+            foreach (var item in _vm.Shared) item.Refresh();
+        });
+        Network.Watch();
         _vm.Started += item =>
         {
             // While the new-download window asks, it shows the progress itself; the progress window follows the answer.
@@ -104,6 +113,10 @@ public partial class App : Application
             && activation.Data is Microsoft.Windows.AppNotifications.AppNotificationActivatedEventArgs toast)
         {
             OnNotification(toast.Arguments);
+        }
+        else if (TorrentRegistration.In(Environment.CommandLine) is { } torrent)
+        {
+            ShowNewTorrent(torrent);
         }
         else if (!Environment.GetCommandLineArgs().Contains("--background"))
         {
@@ -147,6 +160,8 @@ public partial class App : Application
                 ? launch.Arguments ?? ""
                 : "";
             if (launchArgs.Contains("--quit")) { Quit(); return; }
+            // A torrent opened from Windows asks in its own window; the main one stays as it is.
+            if (TorrentRegistration.In(launchArgs) is { } torrent) { ShowNewTorrent(torrent); return; }
             if (!launchArgs.Contains("--background")) ShowWindow();
             if (launchArgs.Contains("--setup-extension")) ShowWelcome(browsers: true);
         });
@@ -203,6 +218,30 @@ public partial class App : Application
             _window?.ShowError($"Could not show the new-download window: {e.Message}");
             _ = _core.CallAsync(new { type = "confirm", id = item.Id, start = true });
         }
+    }
+
+    private readonly Dictionary<string, Views.NewTorrentWindow> _torrentWindows = [];
+
+    /// <summary>Asks about a torrent: a magnet link, an address, a file, or a browser's download.</summary>
+    public void ShowNewTorrent(string source, ulong? offer = null, string? name = null)
+    {
+        if (_core is null) return;
+        source = source.Trim();
+        if (!_torrentWindows.TryGetValue(source, out var window))
+        {
+            window = new Views.NewTorrentWindow(_core, source, offer, name);
+            _torrentWindows[source] = window;
+            window.Closed += (_, _) => _torrentWindows.Remove(source);
+        }
+        window.ShowOnTop();
+    }
+
+    /// <summary>Shows the download of a torrent that is in the list already. False when it is not.</summary>
+    public bool ShowExistingTorrent(string infoHash)
+    {
+        if (_vm?.All.FirstOrDefault(i => i.InfoHash == infoHash) is not { } item) return false;
+        ShowProgressWindow(item);
+        return true;
     }
 
     private Views.TrayFlyout? _flyout;
@@ -289,6 +328,9 @@ public partial class App : Application
             new Services.TrayMenu.Separator(),
             new Services.TrayMenu.Command("Pause all", () => _ = core.CallAsync(new { type = "pauseAll" }), Enabled: all.Any(i => i.CanPause)),
             new Services.TrayMenu.Command("Resume all", () => _ = core.CallAsync(new { type = "resumeAll" }), Enabled: all.Any(i => i.State == "paused" && !i.AwaitingConfirmation)),
+            ..(_vm?.Shared.Any() == true
+                ? new Services.TrayMenu.Entry[] { new Services.TrayMenu.Command("Stop sharing torrents", () => _ = core.CallAsync(new { type = "stopSharingAll" })) }
+                : []),
             new Services.TrayMenu.Submenu("When downloads finish",
                 AfterDownload.QueueActions.SelectMany<(string Value, string Label, string Short, string Glyph, string Countdown), Services.TrayMenu.Entry>(a =>
                     a.Value == "nothing"
@@ -348,8 +390,12 @@ public partial class App : Application
         var path = item.FilePath;
         if (!string.IsNullOrEmpty(path))
         {
-            var (url, page) = (item.Url, item.PageUrl);
-            _ = Task.Run(() => MarkOfTheWeb.Apply(path, url, page));
+            var (url, page, torrent) = (item.Url, item.PageUrl, item.IsTorrent);
+            _ = Task.Run(() =>
+            {
+                if (torrent) MarkOfTheWeb.ApplyToTorrent(path);
+                else MarkOfTheWeb.Apply(path, url, page);
+            });
         }
         if (Settings.Notifications) Notifications.Completed(item.Id, item.DisplayName, item.SaveDir);
         AfterDownload.OnFileFinished(item, Settings);
@@ -390,6 +436,9 @@ public partial class App : Application
             case "add" when args.TryGetValue("url", out var url):
                 _ = _core?.CallAsync(new { type = "add", url });
                 break;
+            case "torrent" when args.TryGetValue("url", out var url):
+                ShowNewTorrent(url);
+                break;
             case "pick" when args.TryGetValue("url", out var url):
                 ShowWindow();
                 _window?.OpenAddDialog(url, probe: true);
@@ -417,7 +466,7 @@ public partial class App : Application
                 if (text == _lastClipboard || text.Length > 2048 || text.Contains('\n')) return;
                 _lastClipboard = text;
                 if (Models.VideoSites.IsVideoPage(text)) Notifications.ClipboardOffer(text, video: true);
-                else if (Models.VideoSites.LooksLikeFile(text)) Notifications.ClipboardOffer(text, video: false);
+                else if (Models.VideoSites.LooksLikeFile(text) || Models.Torrents.IsLink(text)) Notifications.ClipboardOffer(text, video: false);
             }
             catch
             {

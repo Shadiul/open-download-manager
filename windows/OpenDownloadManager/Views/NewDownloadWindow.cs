@@ -3,13 +3,11 @@ using Microsoft.UI.Text;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpenDownloadManager.Core;
 using OpenDownloadManager.Models;
 using OpenDownloadManager.Services;
-using Windows.Storage.Pickers;
 using Windows.System;
 
 namespace OpenDownloadManager.Views;
@@ -23,13 +21,9 @@ namespace OpenDownloadManager.Views;
 /// </summary>
 public sealed class NewDownloadWindow : ToolWindow
 {
-    private const int MaxRecent = 5;
-
     private readonly CoreClient _core;
     private readonly DownloadItem _item;
     private readonly bool _video;
-    private readonly string _baseFolder;
-    private readonly bool _categoryFolders;
 
     private readonly TextBox _name;
     private readonly Border _extChip;
@@ -37,8 +31,7 @@ public sealed class NewDownloadWindow : ToolWindow
     private readonly TextBlock _meta;
     private readonly Image _icon = new() { Width = 48, Height = 48, Stretch = Stretch.Uniform };
     private readonly FontIcon _glyph = new() { FontSize = 32 };
-    private readonly StackPanel _chips = new() { Orientation = Orientation.Horizontal, Spacing = 6 };
-    private readonly TextBox _path;
+    private readonly FolderChoice _where;
     private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false, Margin = new Thickness(0, 12, 0, 0) };
     private readonly CheckBox _dontAsk;
 
@@ -54,12 +47,12 @@ public sealed class NewDownloadWindow : ToolWindow
         _core = core;
         _item = item;
         _video = item.Kind == "video";
-        _categoryFolders = ((core.Call(new { type = "getSettings" })["settings"] as JsonObject)?["categoryFolders"]?.GetValue<bool>() ?? true);
+        var categoryFolders = ((core.Call(new { type = "getSettings" })["settings"] as JsonObject)?["categoryFolders"]?.GetValue<bool>() ?? true);
         _shownName = _video ? item.Title ?? item.FileName : item.FileName;
         // The choice starts from the main folder. The download's folder gains its category once it
         // settles (or after a restart, when the window shows again), so that part comes off.
         var folder = item.SaveDir.TrimEnd('\\');
-        _baseFolder = _categoryFolders && Path.GetFileName(folder) is { Length: > 0 } leaf
+        var baseFolder = categoryFolders && Path.GetFileName(folder) is { Length: > 0 } leaf
             && string.Equals(leaf, CategoryOf(_shownName), StringComparison.OrdinalIgnoreCase)
             && Path.GetDirectoryName(folder) is { Length: > 0 } parent ? parent : item.SaveDir;
 
@@ -128,41 +121,10 @@ public sealed class NewDownloadWindow : ToolWindow
             Child = fileGrid,
         };
 
-        // ----- where it goes: folder chips, then the path (typed, or filled by a chip) and Browse -----
-        _path = new TextBox
-        {
-            FontSize = 12,
-            Padding = new Thickness(6, 4, 6, 4),
-            Margin = new Thickness(-7, 0, 0, 0),
-            MinHeight = 28,
-            VerticalAlignment = VerticalAlignment.Center,
-            IsSpellCheckEnabled = false,
-            Text = DefaultFolder(_shownName),
-            Style = ThemedStyles.Get("TextBox", "DefaultTextBoxStyle", ("Foreground", "TextFillColorSecondaryBrush")),
-        };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_path, "Folder");
-        foreach (var key in new[] { "TextControlBackground", "TextControlBorderBrush", "TextControlBorderBrushPointerOver" })
-            _path.Resources[key] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-        _path.TextChanged += (_, _) => { ShowChips(); HideError(); };
+        // ----- where it goes -----
+        _where = new FolderChoice(this, baseFolder, categoryFolders, () => CategoryOf(FullName)) { Margin = new Thickness(0, 18, 0, 0) };
+        _where.Changed += HideError;
         _name.TextChanged += (_, _) => HideError();
-        var browse = new Button { Content = "Browse…", MinHeight = 28, Padding = new Thickness(11, 3, 11, 4), VerticalAlignment = VerticalAlignment.Center };
-        browse.Click += async (_, _) => await PickFolder();
-        var pathRow = new Grid { ColumnSpacing = 8, Margin = new Thickness(0, 8, 0, 0) };
-        pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        pathRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        pathRow.Children.Add(_path);
-        Grid.SetColumn(browse, 1);
-        pathRow.Children.Add(browse);
-        var where = new StackPanel
-        {
-            Margin = new Thickness(0, 18, 0, 0),
-            Children =
-            {
-                new TextBlock { Text = "Save in", Margin = new Thickness(0, 0, 0, 6), Style = ThemedStyles.Text(caption: true, secondary: true) },
-                _chips,
-                pathRow,
-            },
-        };
 
         // ----- footer: the option on the left (small), the answers on the right -----
         _dontAsk = new CheckBox { Content = "Always start browser downloads without asking", MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
@@ -186,7 +148,7 @@ public sealed class NewDownloadWindow : ToolWindow
         var root = new StackPanel
         {
             Padding = new Thickness(24, 8, 24, 20),
-            Children = { card, where, _error, footer },
+            Children = { card, _where, _error, footer },
         };
         // Enter answers Download (from anywhere but the open chip menu), Esc is Cancel.
         root.KeyDown += async (_, e) =>
@@ -205,15 +167,10 @@ public sealed class NewDownloadWindow : ToolWindow
         AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
 
         ShowName(_shownName);
+        _where.Folder = _where.DefaultFor(CategoryOf(_shownName));
         ShowLive();
-        ShowChips();
         _item.PropertyChanged += OnItemChanged;
-        ThemeColors.Changed += ShowChips;
-        Closed += (_, _) =>
-        {
-            _item.PropertyChanged -= OnItemChanged;
-            ThemeColors.Changed -= ShowChips;
-        };
+        Closed += (_, _) => _item.PropertyChanged -= OnItemChanged;
         // Download has the focus at first, so Enter or Space answers; the name reads as a title until clicked.
         start.Loaded += (_, _) => start.Focus(FocusState.Programmatic);
         // Closing the window with its X is the same as Cancel.
@@ -248,10 +205,10 @@ public sealed class NewDownloadWindow : ToolWindow
         // The server's name, once known, replaces the guess, unless the user has typed their own.
         if (!_video && _item.FileName.Length > 0 && _item.FileName != _shownName && FullName == _shownName)
         {
-            var followFolder = SamePath(_path.Text, DefaultFolder(_shownName));
+            var followFolder = _where.IsDefaultFor(CategoryOf(_shownName));
             _shownName = _item.FileName;
             ShowName(_shownName);
-            if (followFolder) _path.Text = DefaultFolder(_shownName);
+            if (followFolder) _where.Folder = _where.DefaultFor(CategoryOf(_shownName));
         }
         var category = CategoryOf(_shownName);
         var size = _item.TotalSize is > 0 ? Format.Bytes(_item.TotalSize.Value) : "Size unknown";
@@ -273,115 +230,21 @@ public sealed class NewDownloadWindow : ToolWindow
         _glyph.Visibility = _icon.Source is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    /// <summary>Where the file goes unless the user picks a folder: the base folder, plus its category.</summary>
-    private string DefaultFolder(string name) =>
-        _categoryFolders ? Path.Combine(_baseFolder, CategoryOf(name)) : _baseFolder;
-
     /// <summary>The file's category; a video page's is the folder the engine gave it (Video, or Music for audio only).</summary>
     private string CategoryOf(string name) =>
         !_video ? Categories.Of(name)
         : Path.GetFileName(_item.SaveDir.TrimEnd('\\')) is "Music" ? "Music" : "Video";
 
-    private static bool SamePath(string a, string b) =>
-        string.Equals(a.Trim().TrimEnd('\\'), b.Trim().TrimEnd('\\'), StringComparison.OrdinalIgnoreCase);
-
-    private static string Leaf(string path)
-    {
-        var trimmed = path.Trim().TrimEnd('\\');
-        var leaf = Path.GetFileName(trimmed);
-        return leaf.Length > 0 ? leaf : path.Trim();
-    }
-
-    /// <summary>The chips: the category folder, the main folder, the desktop, and recent folders in a menu.</summary>
-    private void ShowChips()
-    {
-        var current = _path.Text;
-        var fixedOnes = new List<(string Path, string Label, string Glyph)>();
-        if (_categoryFolders)
-        {
-            var category = CategoryOf(FullName);
-            fixedOnes.Add((Path.Combine(_baseFolder, category), category, Categories.Glyph(category)));
-        }
-        fixedOnes.Add((_baseFolder, Leaf(_baseFolder), "\uE896"));
-        var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-        if (desktop.Length > 0 && !fixedOnes.Any(f => SamePath(f.Path, desktop))) fixedOnes.Add((desktop, "Desktop", "\uE7F4"));
-
-        _chips.Children.Clear();
-        foreach (var (path, label, glyph) in fixedOnes)
-        {
-            var chip = Chip(glyph, label, SamePath(current, path), menu: false);
-            ToolTipService.SetToolTip(chip, path);
-            chip.Click += (_, _) => _path.Text = path;
-            _chips.Children.Add(chip);
-        }
-        // Another folder (typed, browsed or recent) shows as the last chip, which opens the recent list.
-        var other = current.Trim().Length > 0 && !fixedOnes.Any(f => SamePath(current, f.Path));
-        var recentChip = Chip("\uE81C", other ? Leaf(current) : "Recent", other, menu: true);
-        var flyout = new MenuFlyout { Placement = FlyoutPlacementMode.BottomEdgeAlignedLeft };
-        var recent = (App.Current?.Settings.RecentFolders ?? []).Where(r => !fixedOnes.Any(f => SamePath(r, f.Path))).ToList();
-        foreach (var folder in recent)
-        {
-            var entry = new MenuFlyoutItem { Text = Leaf(folder), Icon = new FontIcon { Glyph = "\uE8B7" } };
-            ToolTipService.SetToolTip(entry, folder);
-            entry.Click += (_, _) => _path.Text = folder;
-            flyout.Items.Add(entry);
-        }
-        if (recent.Count == 0) flyout.Items.Add(new MenuFlyoutItem { Text = "No recent folders yet", IsEnabled = false });
-        flyout.Items.Add(new MenuFlyoutSeparator());
-        var browseItem = new MenuFlyoutItem { Text = "Browse…", Icon = new FontIcon { Glyph = "\uED25" } };
-        browseItem.Click += async (_, _) => await PickFolder();
-        flyout.Items.Add(browseItem);
-        recentChip.Flyout = flyout;
-        if (other) ToolTipService.SetToolTip(recentChip, current);
-        _chips.Children.Add(recentChip);
-    }
-
-    private static Button Chip(string glyph, string label, bool on, bool menu)
-    {
-        var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-        content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock { Text = label, FontSize = 12, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
-        if (on)
-            content.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeColors.Brush(() => ThemeColors.AccentText, "accentText") });
-        if (menu)
-            content.Children.Add(new FontIcon { Glyph = "\uE70D", FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(2, 1, 0, 0) });
-        var chip = new Button
-        {
-            Content = content,
-            Height = 30,
-            Padding = new Thickness(10, 0, 10, 1),
-            CornerRadius = new CornerRadius(15),
-        };
-        // The content is icons and text, which screen readers don't read as the button's name.
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(chip, !menu ? label : on ? $"{label}, recent folders" : "Recent folders");
-        if (on)
-        {
-            chip.BorderBrush = ThemeColors.Brush(() => ThemeColors.Accent, "accent");
-            chip.Background = ThemeColors.Brush(() => ThemeColors.Accent, "accent", 28);
-            Microsoft.UI.Xaml.Automation.AutomationProperties.SetItemStatus(chip, "Selected");
-        }
-        return chip;
-    }
-
-    private async Task PickFolder()
-    {
-        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads };
-        picker.FileTypeFilter.Add("*");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null) _path.Text = folder.Path;
-    }
-
     private async Task Decide(bool startNow)
     {
         if (_decided) return;
         var name = FullName;
-        var folder = _path.Text.Trim();
+        var folder = _where.Folder;
         if (_name.Text.Trim().Length == 0) { ShowError("Enter a file name."); return; }
-        if (!Path.IsPathFullyQualified(folder)) { ShowError("Choose a full folder path, like C:\\Users\\you\\Downloads."); return; }
+        if (_where.Problem is { } problem) { ShowError(problem); return; }
         var nameChanged = name != _shownName;
         // Only a folder the user changed is fixed; otherwise the category follows the server's file name.
-        var folderChanged = !SamePath(folder, DefaultFolder(name));
+        var folderChanged = !_where.IsDefaultFor(CategoryOf(name));
         if (nameChanged || folderChanged)
         {
             var edited = await _core.CallAsync(new
@@ -395,23 +258,12 @@ public sealed class NewDownloadWindow : ToolWindow
         }
         if (!Ok(await _core.CallAsync(new { type = "confirm", id = _item.Id, start = startNow }))) return;
         if (_dontAsk.IsChecked == true) await TurnOffAsking();
-        Remember(folder);
+        _where.Remember();
         Finish();
         if (!startNow) return;
         // Finished while the question was open: show it as done. Otherwise its progress, if wanted.
         if (_item.State == "completed") App.Current?.ShowProgressWindow(_item);
         else if (App.Current?.Settings.ShowProgressWindow == true) App.Current.ShowProgressWindow(_item);
-    }
-
-    /// <summary>A folder other than the usual ones goes to the top of the recent list.</summary>
-    private void Remember(string folder)
-    {
-        if (App.Current?.Settings is not { } settings) return;
-        if (SamePath(folder, _baseFolder) || SamePath(folder, DefaultFolder(FullName))) return;
-        settings.RecentFolders.RemoveAll(f => SamePath(f, folder));
-        settings.RecentFolders.Insert(0, folder);
-        if (settings.RecentFolders.Count > MaxRecent) settings.RecentFolders.RemoveRange(MaxRecent, settings.RecentFolders.Count - MaxRecent);
-        try { settings.Save(); } catch (Exception e) { Log.Error("recent folders", e); }
     }
 
     /// <summary>

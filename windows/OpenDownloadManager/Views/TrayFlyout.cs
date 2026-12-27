@@ -40,6 +40,8 @@ public sealed class TrayFlyout : Window
     private readonly Grid _root;
     private readonly StackPanel _head, _empty;
     private readonly Border _recentBand;
+    private readonly Border _sharingBand;
+    private readonly TextBlock _sharingText;
     private readonly TextBlock _speed, _speedUnit, _summary;
     private readonly Grid _total;
     private readonly DownloadItem _totals = new(0);
@@ -126,6 +128,21 @@ public sealed class TrayFlyout : Window
         recentHead.Children.Add(seeAll);
         _recentBand = Divided(new StackPanel { Children = { recentHead, _recent } });
 
+        // ----- torrents being shared -----
+        _sharingText = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text() };
+        var stopSharing = new Button { Content = "Stop", Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(stopSharing, "Stop sharing");
+        ToolTipService.SetToolTip(stopSharing, "Stop sharing");
+        stopSharing.Click += async (_, _) => { await _core.CallAsync(new { type = "stopSharingAll" }); Refresh(); };
+        Grid.SetColumn(stopSharing, 1);
+        _sharingBand = Divided(new Grid
+        {
+            Padding = new Thickness(16, 8, 16, 8),
+            ColumnSpacing = 8,
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { _sharingText, stopSharing },
+        });
+
         // ----- no download at all, running or finished -----
         _empty = new StackPanel
         {
@@ -209,7 +226,7 @@ public sealed class TrayFlyout : Window
             {
                 new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto },
                 new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto },
-                new RowDefinition { Height = GridLength.Auto },
+                new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto },
             },
         };
         var listBand = Divided(new StackPanel { Children = { _problem, _scroll } });
@@ -227,13 +244,15 @@ public sealed class TrayFlyout : Window
         _root.Children.Add(listBand);
         _root.Children.Add(_recentBand);
         _root.Children.Add(_empty);
+        _root.Children.Add(_sharingBand);
         _root.Children.Add(footBand);
         Grid.SetRow(addBand, 0);
         Grid.SetRow(_head, 1);
         Grid.SetRow(listBand, 2);
         Grid.SetRow(_recentBand, 3);
         Grid.SetRow(_empty, 3);
-        Grid.SetRow(footBand, 4);
+        Grid.SetRow(_sharingBand, 4);
+        Grid.SetRow(footBand, 5);
         _root.KeyDown += (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; Close(); }
@@ -342,6 +361,14 @@ public sealed class TrayFlyout : Window
         _recentBand.BorderThickness = new Thickness(0, nothing ? 0 : 1, 0, 0);
         _empty.Visibility = nothing && _recent.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
+        var shared = _vm.Shared.ToList();
+        _sharingBand.Visibility = shared.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (shared.Count > 0)
+        {
+            var text = MainViewModel.SharingText(shared);
+            _sharingText.Text = char.ToUpperInvariant(text[0]) + text[1..];
+        }
+
         var failed = pending.Where(i => i.IsFailed).ToList();
         _problem.IsOpen = failed.Count > 0;
         if (failed.Count > 0)
@@ -387,13 +414,13 @@ public sealed class TrayFlyout : Window
     {
         var latest = all.Where(i => i.IsCompleted).OrderByDescending(i => i.FinishedAt).Take(most).ToList();
         _recentBand.Visibility = latest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var ids = latest.Select(i => i.Id).ToList();
-        if (ids.SequenceEqual(_recent.Children.OfType<FrameworkElement>().Select(e => (ulong)e.Tag))) return;
+        var shown = latest.Select(i => (i.Id, i.StateText)).ToList();
+        if (shown.SequenceEqual(_recent.Children.OfType<FrameworkElement>().Select(e => ((ulong, string))e.Tag))) return;
         _recent.Children.Clear();
         foreach (var item in latest)
         {
             var row = new Row(this, item, finished: true);
-            row.Root.Tag = item.Id;
+            row.Root.Tag = (item.Id, item.StateText);
             row.Update();
             _recent.Children.Add(row.Root);
         }
@@ -465,9 +492,15 @@ public sealed class TrayFlyout : Window
             App.Current?.ShowAddDialog(null);
             return;
         }
+        if (Torrents.IsLink(text))
+        {
+            Close();
+            App.Current?.ShowNewTorrent(text);
+            return;
+        }
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "ftp"))
         {
-            ShowLinkError("Paste a full link that starts with http:// or https://.");
+            ShowLinkError("Paste a full link that starts with http://, https:// or magnet:.");
             return;
         }
         var reply = await _core.CallAsync(new { type = "add", url = text });
@@ -710,7 +743,7 @@ public sealed class TrayFlyout : Window
             string rest;
             if (_finished)
             {
-                rest = Join(item.SizeText, Finished(item.FinishedAt));
+                rest = Join(item.CanShare && item.StateText != "Done" ? item.StateText : "", item.SizeText, Finished(item.FinishedAt));
             }
             else
             {

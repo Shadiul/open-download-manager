@@ -352,7 +352,10 @@
                                         <MenuFlyoutItem Text="Download again" Click="OnRedownloadClick" Visibility="{x:Bind CanRedownload, Mode=OneWay}">
                                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE896;" /></MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>
-                                        <MenuFlyoutItem Text="Refresh address" Icon="Refresh" Click="OnRefreshAddressClick" />
+                                        <MenuFlyoutItem Text="{x:Bind ShareText, Mode=OneWay}" Click="OnShareClick" Visibility="{x:Bind CanShare, Mode=OneWay}">
+                                            <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE898;" /></MenuFlyoutItem.Icon>
+                                        </MenuFlyoutItem>
+                                        <MenuFlyoutItem Text="Refresh address" Icon="Refresh" Click="OnRefreshAddressClick" Visibility="{x:Bind CanRefreshAddress, Mode=OneWay}" />
                                         <MenuFlyoutItem Text="Speed limit…" Click="OnItemSpeedLimitClick">
                                             <MenuFlyoutItem.Icon><FontIcon Glyph="&#xEC4A;" /></MenuFlyoutItem.Icon>
                                         </MenuFlyoutItem>

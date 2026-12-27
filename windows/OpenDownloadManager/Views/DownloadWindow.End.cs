@@ -44,6 +44,9 @@ public sealed partial class DownloadWindow
     private TextBlock _afterText = null!;
     private ProgressRing _afterRing = null!;
     private Button _afterButton = null!;
+    private Grid _shareRow = null!;
+    private TextBlock _shareText = null!;
+    private Button _shareButton = null!;
     private Button _more = null!, _endPrimary = null!, _endSecondary = null!, _endClose = null!;
     private bool _cardPointer;
     private string? _iconFor;
@@ -150,6 +153,21 @@ public sealed partial class DownloadWindow
         Grid.SetColumn(_afterButton, 2);
         _afterRow.Children.Add(_afterButton);
 
+        // ----- a finished torrent: whether it is shared, and the switch for that -----
+        var shareIcon = new FontIcon { Glyph = "\uE898", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorSecondaryBrush")) };
+        _shareText = new TextBlock { FontFamily = CopyFont, Style = TextStyle(false, true), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        _shareButton = new Button { FontFamily = CopyFont, VerticalAlignment = VerticalAlignment.Center };
+        _shareButton.Click += async (_, _) => await Ask(new { type = "setSharing", id = _item.Id, on = !_item.Share });
+        _shareRow = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 0, 0, 0), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+        _shareRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ValueColumn - 12 - 12) });
+        _shareRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _shareRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _shareRow.Children.Add(shareIcon);
+        Grid.SetColumn(_shareText, 1);
+        _shareRow.Children.Add(_shareText);
+        Grid.SetColumn(_shareButton, 2);
+        _shareRow.Children.Add(_shareButton);
+
         // ----- footer: more on the left, the main actions on the right -----
         _more = new Button
         {
@@ -170,7 +188,7 @@ public sealed partial class DownloadWindow
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _endPrimary, _endSecondary, _endClose } };
         var footer = new Grid { Margin = new Thickness(0, 20, 0, 0), Children = { _more, actions } };
 
-        _endRest = new StackPanel { Children = { _fileCard, rows, _afterRow } };
+        _endRest = new StackPanel { Children = { _fileCard, rows, _shareRow, _afterRow } };
         _endBody = new StackPanel
         {
             Padding = new Thickness(20, 16, 20, 20),
@@ -259,8 +277,10 @@ public sealed partial class DownloadWindow
             if (speed > 0) parts.Add($"{Format.Speed(speed)} average");
             _endSub.Text = string.Join("  ·  ", parts);
             _endSub.Style = TextStyle(false, true);
-            _endHint.Text = "";
-            _endHint.Style = TextStyle(true, true);
+            // While a torrent is shared this runs every second; what went wrong with a click stays.
+            if (animate) _problem = null;
+            _endHint.Text = _problem ?? "";
+            if (_problem is null) _endHint.Style = TextStyle(true, true);
         }
         else
         {
@@ -277,7 +297,8 @@ public sealed partial class DownloadWindow
 
         // The file card.
         _fileName.Text = i.DisplayName;
-        var type = FileIcons.TypeName(i.FileName) ?? i.Category;
+        var type = i.IsFolder ? i.FileCount == 1 ? "Folder  ·  1 file" : $"Folder  ·  {i.FileCount} files"
+            : FileIcons.TypeName(i.FileName) ?? i.Category;
         _fileMeta.Text = done
             ? (size > 0 ? $"{type}  ·  {Format.Bytes(size)}" : type)
             : i.TotalSize is > 0 ? $"{Format.Bytes(i.Downloaded)} of {Format.Bytes(i.TotalSize.Value)}" : type;
@@ -291,9 +312,10 @@ public sealed partial class DownloadWindow
         // The rows.
         FitFolder();
         ToolTipService.SetToolTip(_folderButton, $"Show in folder\n{(done ? i.FilePath : i.SaveDir) ?? i.SaveDir}");
-        _sourceValue.Text = i.Url;
+        _sourceValue.Text = Torrents.IsMagnet(i.Url) ? "Magnet link" : i.Url;
         ToolTipService.SetToolTip(_sourceButton, string.IsNullOrEmpty(i.PageUrl) ? i.Url : $"Open the page\n{i.PageUrl}\n\nLink: {i.Url}");
         UpdateAfter();
+        ShowSharing();
 
         // The buttons.
         _endPrimary.Content = done ? "Open" : i.LinkExpired && !string.IsNullOrEmpty(i.PageUrl) ? "Open page" : "Retry";
@@ -376,7 +398,7 @@ public sealed partial class DownloadWindow
         if (key == _iconFor) return;
         _iconFor = key;
         // Twice the size, so it stays sharp at 150% and 200%.
-        var icon = await FileIcons.ForAsync(_item.FileName, _item.IsCompleted ? _item.FilePath : null, 96);
+        var icon = await FileIcons.ForAsync(_item.FileName, _item.IsCompleted ? _item.FilePath : null, 96, _item.IsFolder);
         if (_iconFor != key) return;
         _fileImage.Source = icon;
         _fileGlyph.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
@@ -423,6 +445,21 @@ public sealed partial class DownloadWindow
         });
     }
 
+    private void ShowSharing()
+    {
+        var i = _item;
+        _shareRow.Visibility = i.CanShare ? Visibility.Visible : Visibility.Collapsed;
+        if (!i.CanShare) return;
+        _shareText.Text = i.Share
+            ? i.Sharing
+                ? i.Connections == 0 ? $"Sharing  ·  {Format.Bytes(i.Uploaded)} uploaded"
+                    : $"Sharing with {i.PeersText}" + (i.UploadSpeed > 0 ? $"  ·  {i.UploadText}" : $"  ·  {Format.Bytes(i.Uploaded)} uploaded")
+                : i.StateText == "Sharing" ? "Starting to share\u2026" : "Paused on a metered connection"
+            : i.Error ?? (i.Uploaded > 0 ? $"Not shared  ·  {Format.Bytes(i.Uploaded)} uploaded" : "Not shared");
+        ToolTipService.SetToolTip(_shareText, _shareText.Text);
+        if (_shareButton.Content as string != i.ShareText) _shareButton.Content = i.ShareText;
+    }
+
     private void UpdateAfter()
     {
         if (_afterRow is null) return;
@@ -463,7 +500,7 @@ public sealed partial class DownloadWindow
 
     private void OpenFile()
     {
-        if (_item.FilePath is not { } path || !System.IO.File.Exists(path)) ShowProblem(FileGone);
+        if (_item.FilePath is not { } path || !Shell.Exists(path)) ShowProblem(FileGone);
         else CloseAfter(Shell.Open(path));
     }
 
@@ -474,7 +511,7 @@ public sealed partial class DownloadWindow
         var opened = Shell.ShowInFolder(_item.IsCompleted ? _item.FilePath : null, _item.SaveDir);
         if (!_item.IsCompleted) return;
         if (!opened) ShowProblem("The folder isn't there any more. It may have been moved or deleted.");
-        else if (_item.FilePath is not { } path || !System.IO.File.Exists(path)) ShowProblem(FileGone);
+        else if (!Shell.Exists(_item.FilePath)) ShowProblem(FileGone);
         else Close();
     }
 
@@ -512,8 +549,12 @@ public sealed partial class DownloadWindow
         else if (problem.Length > 0) ShowProblem(problem);
     }
 
+    /// <summary>What a click ran into, shown until the download changes state.</summary>
+    private string? _problem;
+
     private void ShowProblem(string text)
     {
+        _problem = text;
         _endHint.Text = text;
         _endHint.Style = ThemedStyles.Get("TextBlock", "CaptionTextBlockStyle", ("Foreground", "SystemFillColorCriticalBrush"));
         _endHint.Visibility = Visibility.Visible;
@@ -530,7 +571,7 @@ public sealed partial class DownloadWindow
 
     private async void OnCardDragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (!_item.IsCompleted || _item.FilePath is not { } path || !System.IO.File.Exists(path))
+        if (!_item.IsCompleted || _item.FilePath is not { } path || !Shell.Exists(path))
         {
             args.Cancel = true;
             return;
@@ -538,7 +579,9 @@ public sealed partial class DownloadWindow
         var deferral = args.GetDeferral();
         try
         {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+            Windows.Storage.IStorageItem file = _item.IsFolder
+                ? await Windows.Storage.StorageFolder.GetFolderFromPathAsync(path)
+                : await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
             args.Data.SetStorageItems([file]);
             args.Data.RequestedOperation = DataPackageOperation.Copy;
             args.AllowedOperations = DataPackageOperation.Copy;
@@ -567,12 +610,12 @@ public sealed partial class DownloadWindow
         }
         if (i.IsCompleted)
         {
-            var exists = i.FilePath is { } p && System.IO.File.Exists(p);
-            Item("Open with…", "", OpenWith).IsEnabled = exists;
+            var exists = Shell.Exists(i.FilePath);
+            Item("Open with…", "", OpenWith).IsEnabled = exists && !i.IsFolder;
             Item("Copy file path", "", () => Copy(i.FilePath ?? ""), "Ctrl+C");
             Item("Copy download link", "", () => Copy(i.Url));
             menu.Items.Add(new MenuFlyoutSeparator());
-            Item("Download again", "", async () => await Ask(new { type = "redownload", id = i.Id })); // the window goes back to showing progress
+            Item("Download again", "", async () => await Ask(new { type = "redownload", id = i.Id })).IsEnabled = i.CanRedownload; // the window goes back to showing progress
             Item("Delete file…", "", async () => await DeleteFile()).IsEnabled = exists;
         }
         else
@@ -593,8 +636,9 @@ public sealed partial class DownloadWindow
     {
         var dialog = new ContentDialog
         {
-            Title = "Delete the file?",
-            Content = $"\"{_item.DisplayName}\" will be deleted from your computer, not only removed from the list.",
+            Title = _item.IsFolder ? "Delete the files?" : "Delete the file?",
+            Content = $"\"{_item.DisplayName}\" will be deleted from your computer, not only removed from the list."
+                + (_item.Share ? " Sharing stops too." : ""),
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,

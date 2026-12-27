@@ -411,5 +411,11 @@ begin
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Vivaldi\NativeMessagingHosts\{#HostName}');
     RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Chromium\NativeMessagingHosts\{#HostName}');
     RegDeleteValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Run', 'OpenDownloadManager');
+    // The offer to open torrents (TorrentRegistration in the app).
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\OpenDownloadManager.Torrent');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\Classes\OpenDownloadManager.Magnet');
+    RegDeleteValue(HKCU, 'Software\Classes\.torrent\OpenWithProgids', 'OpenDownloadManager.Torrent');
+    RegDeleteValue(HKCU, 'Software\RegisteredApplications', 'OpenDownloadManager');
+    RegDeleteKeyIncludingSubkeys(HKCU, 'Software\OpenDownloadManager');
   end;
 end;

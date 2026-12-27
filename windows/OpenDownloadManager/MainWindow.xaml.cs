@@ -393,6 +393,7 @@ public sealed partial class MainWindow : Window
             var content = Clipboard.GetContent();
             if (!content.Contains(StandardDataFormats.Text)) return null;
             var text = (await content.GetTextAsync()).Trim();
+            if (Torrents.IsMagnet(text)) return text;
             return Uri.TryCreate(text, UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https") ? text : null;
         }
         catch
@@ -451,7 +452,8 @@ public sealed partial class MainWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 Text = finished == 0
                     ? $"{what} will be removed from the list and the part already downloaded deleted."
-                    : $"Remove {what} from the list only, or also delete the downloaded file{(finished == 1 ? "" : "s")} from your computer? Unfinished parts are deleted either way.",
+                    : $"Remove {what} from the list only, or also delete the downloaded file{(finished == 1 ? "" : "s")} from your computer? Unfinished parts are deleted either way."
+                        + (items.Any(i => i.Share) ? " Sharing stops too." : ""),
             },
             PrimaryButtonText = "Remove from list",
             SecondaryButtonText = finished > 0 ? "Delete files too" : "",
@@ -509,6 +511,11 @@ public sealed partial class MainWindow : Window
         if (ItemOf(sender) is not { } item) return;
         await Call(new { type = "redownload", id = item.Id });
         if (ViewModel.AppSettings.ShowProgressWindow) App.Current?.ShowProgressWindow(item);
+    }
+
+    private async void OnShareClick(object sender, RoutedEventArgs e)
+    {
+        if (ItemOf(sender) is { } item) await Call(new { type = "setSharing", id = item.Id, on = !item.Share });
     }
 
     private async void OnItemPauseResumeClick(object sender, RoutedEventArgs e)
@@ -620,8 +627,9 @@ public sealed partial class MainWindow : Window
         if (ItemOf(sender) is not { } item) return;
         var dialog = new ContentDialog
         {
-            Title = "Delete the file?",
-            Content = $"\"{item.DisplayName}\" will be deleted from your computer, not only removed from the list.",
+            Title = item.IsFolder ? "Delete the files?" : "Delete the file?",
+            Content = $"\"{item.DisplayName}\" will be deleted from your computer, not only removed from the list."
+                + (item.Share ? " Sharing stops too." : ""),
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
