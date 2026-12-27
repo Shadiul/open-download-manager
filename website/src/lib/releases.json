@@ -1,0 +1,192 @@
+[
+ {
+  "version": "0.4.0",
+  "date": "2026-11-28T16:30:01Z",
+  "page": "https://github.com/Shadiul/open-download-manager/releases/tag/v0.4.0",
+  "notes": "",
+  "assets": [
+   {
+    "name": "OpenDownloadManager-0.4.0-extension-chrome.zip",
+    "size": 78212,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.4.0/OpenDownloadManager-0.4.0-extension-chrome.zip",
+    "sha256": "2f7f97bb7d9621e971e7548415a5d189c50b257fd7b037cd75d18c4373f4872a"
+   },
+   {
+    "name": "OpenDownloadManager-0.4.0-extension-edge.zip",
+    "size": 78167,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.4.0/OpenDownloadManager-0.4.0-extension-edge.zip",
+    "sha256": "d8fedfe9eb3a4b943509db7894867d7b120f82600ad09bbdb7a13a1f4929e000"
+   },
+   {
+    "name": "OpenDownloadManager-0.4.0-portable-x64.zip",
+    "size": 172534349,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.4.0/OpenDownloadManager-0.4.0-portable-x64.zip",
+    "sha256": "db3e2cd3d7930839854cd8783b3175ad752d8a0da33bd136b46f1df670f0c44c"
+   },
+   {
+    "name": "OpenDownloadManager-0.4.0-setup-x64.exe",
+    "size": 128576376,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.4.0/OpenDownloadManager-0.4.0-setup-x64.exe",
+    "sha256": "e61ac74a9b32104f04e7a00b60dfbdfb9afb47be072a146294e42d7536c748b6"
+   },
+   {
+    "name": "SHA256SUMS.txt",
+    "size": 443,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.4.0/SHA256SUMS.txt",
+    "sha256": "04f8a90dc13b98bb568c8b4ae70c2884e7e0b05413079b5e47eb35e21f3472b6"
+   }
+  ]
+ },
+ {
+  "version": "0.3.1",
+  "date": "2026-11-28T08:00:57Z",
+  "page": "https://github.com/Shadiul/open-download-manager/releases/tag/v0.3.1",
+  "notes": "",
+  "assets": [
+   {
+    "name": "OpenDownloadManager-0.3.1-extension-chrome.zip",
+    "size": 68741,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.1/OpenDownloadManager-0.3.1-extension-chrome.zip",
+    "sha256": "efe51b6df597da214ab57dcc438a8dcc1268ebc7a334dd99b25f9c6add35f916"
+   },
+   {
+    "name": "OpenDownloadManager-0.3.1-extension-edge.zip",
+    "size": 68696,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.1/OpenDownloadManager-0.3.1-extension-edge.zip",
+    "sha256": "9b3dd5a80ad2eeda532863ba8c4665169d1bda6238f5dc139cef36715fc8e5fb"
+   },
+   {
+    "name": "OpenDownloadManager-0.3.1-portable-x64.zip",
+    "size": 171300082,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.1/OpenDownloadManager-0.3.1-portable-x64.zip",
+    "sha256": "d0b752eb5cfc49eea1061204d6be773bdb0963f6af5631255f916741a10d8d8b"
+   },
+   {
+    "name": "OpenDownloadManager-0.3.1-setup-x64.exe",
+    "size": 123612800,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.1/OpenDownloadManager-0.3.1-setup-x64.exe",
+    "sha256": "3d20671a306b29bcc07005439241258cac443f3598d40fb272185bd9dd23ae7f"
+   },
+   {
+    "name": "SHA256SUMS.txt",
+    "size": 443,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.1/SHA256SUMS.txt",
+    "sha256": "b986ef616144306ea124708adf1dc7bd768f2f20866631ec14b9036ee95136d1"
+   }
+  ]
+ },
+ {
+  "version": "0.3.0",
+  "date": "2026-11-28T06:28:58Z",
+  "page": "https://github.com/Shadiul/open-download-manager/releases/tag/v0.3.0",
+  "notes": "",
+  "assets": [
+   {
+    "name": "OpenDownloadManager-0.3.0-extension-chrome.zip",
+    "size": 68741,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.0/OpenDownloadManager-0.3.0-extension-chrome.zip",
+    "sha256": "0a752fce8cbaa465db23560ae7ca93c7ba48779c064488a5182b7964d096b17d"
+   },
+   {
+    "name": "OpenDownloadManager-0.3.0-extension-edge.zip",
+    "size": 68696,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.0/OpenDownloadManager-0.3.0-extension-edge.zip",
+    "sha256": "50e30cb16134a3f94f6b6ef6d9007c2d46e15bb8f70699624679b53c5f720a0e"
+   },
+   {
+    "name": "OpenDownloadManager-0.3.0-portable-x64.zip",
+    "size": 171299455,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.0/OpenDownloadManager-0.3.0-portable-x64.zip",
+    "sha256": "f1dcbccb201a76ac9908c73a31dd47a13e99f608133a851c65d56fda4ff41d5a"
+   },
+   {
+    "name": "OpenDownloadManager-0.3.0-setup-x64.exe",
+    "size": 123628129,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.0/OpenDownloadManager-0.3.0-setup-x64.exe",
+    "sha256": "444c7b673fdbf2a4cfc5845727fcfb451d837b8fbd60b65d03fe4d761d6033cd"
+   },
+   {
+    "name": "SHA256SUMS.txt",
+    "size": 443,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.3.0/SHA256SUMS.txt",
+    "sha256": "0feccc9933e2f5cfd55758116385c26e5ba585b3bc0882f78f62f738b3f2c787"
+   }
+  ]
+ },
+ {
+  "version": "0.2.0",
+  "date": "2026-11-27T23:42:33Z",
+  "page": "https://github.com/Shadiul/open-download-manager/releases/tag/v0.2.0",
+  "notes": "",
+  "assets": [
+   {
+    "name": "OpenDownloadManager-0.2.0-extension-chrome.zip",
+    "size": 68741,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.2.0/OpenDownloadManager-0.2.0-extension-chrome.zip",
+    "sha256": "acff545c4496b33f6560b4c75645ad1b641c662bcbcfb8dbbd47333ba0e27192"
+   },
+   {
+    "name": "OpenDownloadManager-0.2.0-extension-edge.zip",
+    "size": 68696,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.2.0/OpenDownloadManager-0.2.0-extension-edge.zip",
+    "sha256": "749fe01841868d751926ed0b0564aa85aa23651d02d119d6f31110eeaa9200a9"
+   },
+   {
+    "name": "OpenDownloadManager-0.2.0-portable-x64.zip",
+    "size": 171288051,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.2.0/OpenDownloadManager-0.2.0-portable-x64.zip",
+    "sha256": "82e0510ff4b83fe41996866e5771763c784b7df004bfe305b4932a83cdee9aa5"
+   },
+   {
+    "name": "OpenDownloadManager-0.2.0-setup-x64.exe",
+    "size": 123602141,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.2.0/OpenDownloadManager-0.2.0-setup-x64.exe",
+    "sha256": "c48f4a34a108bf63890183d12fa7956270af0555cf7ff7d1682edc77aeecebd4"
+   },
+   {
+    "name": "SHA256SUMS.txt",
+    "size": 443,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.2.0/SHA256SUMS.txt",
+    "sha256": "78c1e76d3a1402e46de599b0330767d0c7b410d2981b168983d0cee1a8bf15ae"
+   }
+  ]
+ },
+ {
+  "version": "0.1.0",
+  "date": "2026-11-27T22:33:16Z",
+  "page": "https://github.com/Shadiul/open-download-manager/releases/tag/v0.1.0",
+  "notes": "",
+  "assets": [
+   {
+    "name": "OpenDownloadManager-0.1.0-extension-chrome.zip",
+    "size": 59676,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.1.0/OpenDownloadManager-0.1.0-extension-chrome.zip",
+    "sha256": "56a3e305f37628be3a54482d65be5c1e0fd4c3f81d8b54c04db8344b8305323a"
+   },
+   {
+    "name": "OpenDownloadManager-0.1.0-extension-edge.zip",
+    "size": 59631,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.1.0/OpenDownloadManager-0.1.0-extension-edge.zip",
+    "sha256": "559f75f9ee26e951e41d55f3fb20beddab7ea839b396a7085444e99f6b17813c"
+   },
+   {
+    "name": "OpenDownloadManager-0.1.0-portable-x64.zip",
+    "size": 279874353,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.1.0/OpenDownloadManager-0.1.0-portable-x64.zip",
+    "sha256": "21cd2b47659a59280caeafed145264886926a01f8713c53280c97a055beb9c24"
+   },
+   {
+    "name": "OpenDownloadManager-0.1.0-setup-x64.exe",
+    "size": 202588661,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.1.0/OpenDownloadManager-0.1.0-setup-x64.exe",
+    "sha256": "349f990a1a207a64775bd5252bbeb14618163f0505e6819d5a06ca0a4723eaee"
+   },
+   {
+    "name": "SHA256SUMS.txt",
+    "size": 443,
+    "url": "https://github.com/Shadiul/open-download-manager/releases/download/v0.1.0/SHA256SUMS.txt",
+    "sha256": "0bbee175eea07a6d067a18e5fe2c267af4b067998aca896a8a4df3548871adcf"
+   }
+  ]
+ }
+]

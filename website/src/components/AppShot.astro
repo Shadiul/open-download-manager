@@ -1,0 +1,31 @@
+---
+// A picture of the real app. To change one, replace <name>-light.png and <name>-dark.png in src/assets/app
+// with captures of the same window at 200%. For the main window, then run: node scripts/shots-1x.mjs main
+import type { ImageMetadata } from 'astro';
+// crop: on phones show the left part at a readable size instead of shrinking the whole window
+interface Props { name: string; alt: string; eager?: boolean; crop?: boolean; class?: string }
+const { name, alt, eager, crop, class: c } = Astro.props;
+const files = import.meta.glob<ImageMetadata>('../assets/app/*.png', { import: 'default', eager: true });
+const at = (theme: string) => {
+  const f = files[`../assets/app/${name}-${theme}.png`];
+  if (!f) throw new Error(`Missing picture: src/assets/app/${name}-${theme}.png`);
+  return f;
+};
+const light = at('light'), dark = at('dark');
+// screens at 100% that show the picture at its full size get a version halved with care, so the fine dots stay dots
+const small = (theme: string) => files[`../assets/app/${name}-${theme}-1x.png`];
+const sharp = `(max-resolution: 1.01dppx) and (min-width: ${light.width / 2 + 76}px)`;
+const one = small('light') && small('dark') ? [{ f: small('dark')!, m: `(prefers-color-scheme: dark) and ${sharp}` }, { f: small('light')!, m: sharp }] : [];
+---
+<a class:list={['shot', { crop }, c]} href={light.src} data-shot data-dark={dark.src} style={`max-width:${light.width / 2}px`} aria-label={`${alt} Open the full-size picture.`}>
+  <picture>{one.map(({ f, m }) => <source media={m} srcset={f.src} width={f.width} height={f.height} />)}<source media="(prefers-color-scheme: dark)" srcset={dark.src} width={dark.width} height={dark.height} /><img src={light.src} width={light.width} height={light.height} alt={alt} loading={eager ? 'eager' : 'lazy'} decoding="async" /></picture>
+</a>
+<style>
+  .shot { display: block; width: 100%; border-radius: 9px; overflow: hidden; box-shadow: var(--lift); cursor: zoom-in; }
+  .shot img { display: block; width: 100%; height: auto; }
+  @media (max-width: 760px) { .crop img { width: 680px; max-width: none; } }
+</style>
+<script>
+  // the full-size picture opens in the theme you are looking at
+  for (const a of document.querySelectorAll<HTMLAnchorElement>('[data-shot]')) a.addEventListener('click', () => { if (matchMedia('(prefers-color-scheme: dark)').matches) a.href = a.dataset.dark!; });
+</script>

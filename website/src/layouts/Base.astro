@@ -1,0 +1,42 @@
+---
+import '../styles/site.css';
+import { url, repo, menu } from '../lib/site';
+interface Props { title: string; description: string; bar?: string }
+// bar: the color of a phone browser's own bar in light mode
+const { title, description, bar = '#ffffff' } = Astro.props;
+const here = Astro.url.pathname;
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={new URL(here, Astro.site)} />
+    <link rel="sitemap" href={url('sitemap.xml')} />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={new URL(here, Astro.site)} />
+    <meta property="og:image" content={new URL(url('img/social.png'), Astro.site)} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content={bar} />
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#16181b" />
+    <link rel="icon" href={url('img/app.png')} />
+  </head>
+  <body>
+    <a class="skip" href="#main">Skip to content</a>
+    <header class="top"><div class="w">
+      <a class="brand" href={url()}><img src={url('img/app.png')} width="24" height="24" alt="" />Open Download Manager</a>
+      <nav aria-label="Pages">{menu.map((m) => <a href={m.href} aria-current={m.href === here ? 'page' : undefined}>{m.label}</a>)}</nav>
+    </div></header>
+    <main id="main"><slot /></main>
+    <footer><div class="w">
+      <p>Free software under the GPL-3.0 license. This site sets no cookies and has no trackers.</p>
+      <nav aria-label="More">
+        <a href={url('download/')}>Download</a><a href={url('changelog/')}>Changelog</a><a href={repo}>Source code</a><a href={`${repo}/blob/main/LICENSE`}>License</a><a href={`${repo}/issues`}>Report a problem</a>
+      </nav>
+    </div></footer>
+  </body>
+</html>

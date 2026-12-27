@@ -1,0 +1,76 @@
+---
+// The space behind the top of Home: a soft glow round Earth in the icon's colors, and stars at two depths.
+// It is drawn once, in code, and then stays still; only the near stars drift a little while the rocket flies.
+// light: how it looks in light mode. "space" is dark space that turns into the page like a dawn; "air" is a pale sky.
+// Place it last inside a box with position: relative that holds the text; it reaches up behind the menu and down behind the app picture.
+interface Props { light?: 'space' | 'air' }
+const { light = 'space' } = Astro.props;
+---
+<div class:list={['space', light]} aria-hidden="true"><canvas></canvas><canvas class="near"></canvas></div>
+<script is:inline>
+  (() => {
+    const box = document.querySelector('.space'), [far, near] = box.children, dusk = 340; // dusk: how far it reaches below the text, as in the styles
+    const theme = matchMedia('(prefers-color-scheme: dark)');
+    const draw = () => {
+      const R = box.getBoundingClientRect(), W = R.width, H = R.height, k = Math.min(devicePixelRatio || 1, 2), air = box.classList.contains('air') && !theme.matches;
+      let seed = 7; const rnd = () => ((seed = (seed * 48271) % 2147483647) / 2147483647); // the same sky every time
+      const e = document.getElementById('icon').getBoundingClientRect(), ex = e.left - R.left + e.width / 2, ey = e.top - R.top + e.height / 2, er = e.width / 2;
+      const ease = (a, b, v) => ((v = Math.max(0, Math.min(1, (v - a) / (b - a)))), v * v * (3 - 2 * v));
+      const low = (y) => 1 - ease(H - dusk - 60, H - dusk * 0.45, y);
+      const [a, b] = [far, near].map((c) => { c.width = Math.round(W * k); c.height = Math.round(H * k); const x = c.getContext('2d'); x.scale(k, k); return x; });
+
+      // the glow: slow clouds of blue, teal and a little violet, strongest just behind Earth
+      const grid = new Float32Array(65536).map(rnd), at = (x, y) => grid[((y & 255) << 8) | (x & 255)];
+      const noise = (x, y) => { const i = Math.floor(x), j = Math.floor(y), u = x - i, v = y - j, s = u * u * (3 - 2 * u), t = v * v * (3 - 2 * v); return (at(i, j) * (1 - s) + at(i + 1, j) * s) * (1 - t) + (at(i, j + 1) * (1 - s) + at(i + 1, j + 1) * s) * t; };
+      const cloud = (x, y) => noise(x, y) * 0.52 + noise(x * 2.1 + 9, y * 2.1) * 0.27 + noise(x * 4.3, y * 4.3 + 5) * 0.14 + noise(x * 8.7 + 3, y * 8.7) * 0.07;
+      const step = 9, w = Math.ceil(W / step), h = Math.ceil(H / step), small = document.createElement('canvas'); small.width = w; small.height = h;
+      const s = small.getContext('2d'), im = s.createImageData(w, h), d = im.data;
+      const tone = air ? [[96, 160, 230], [70, 190, 170], [170, 140, 225]] : [[58, 126, 214], [44, 164, 150], [128, 98, 206]], most = air ? 0.4 : 0.4;
+      for (let j = 0, p = 0; j < h; j++) for (let i = 0; i < w; i++, p += 4) {
+        const x = (i * step - ex) / er, y = (j * step - ey) / er, q = (x * 0.8 - y * 0.6) / 2.5, z = (x * 0.6 + y * 0.8) / 1.45; // a long, leaning cloud, the way the orbit leans
+        const g = Math.exp(-(q * q + z * z)), bx = x + 1.5 * noise(x * 0.9 + 30, y * 0.9 + 70), by = y + 1.5 * noise(x * 0.9 + 90, y * 0.9 + 11); // bent, so the clouds look blown, not blocky
+        const c = cloud(bx * 1.1 + 20, by * 1.1 + 20), t = ease(0.3, 0.75, cloud(bx * 0.45 + 60, by * 0.45 + 41)), v = ease(0.4, 0.8, cloud(bx * 0.45 + 120, by * 0.45 + 90)) * 0.6;
+        for (let m = 0; m < 3; m++) d[p + m] = (tone[0][m] * (1 - t) + tone[1][m] * t) * (1 - v) + tone[2][m] * v;
+        d[p + 3] = 255 * most * g * (0.42 + 0.7 * ease(0.2, 0.85, c)) * low(j * step) + rnd();
+      }
+      s.putImageData(im, 0, 0); a.imageSmoothingQuality = 'high'; a.drawImage(small, 0, 0, w * step, h * step);
+
+      // the finest grain, too weak to see, keeps the dark tones from showing steps
+      const g = document.createElement('canvas'); g.width = g.height = 128; const gx = g.getContext('2d'), gi = gx.createImageData(128, 128);
+      for (let p = 0; p < 65536; p += 4) { gi.data.fill(rnd() < 0.5 ? 0 : 255, p, p + 3); gi.data[p + 3] = rnd() * 5; }
+      gx.putImageData(gi, 0, 0); a.save(); a.scale(1 / k, 1 / k); a.fillStyle = a.createPattern(g, 'repeat'); a.fillRect(0, 0, W * k, H * k); a.restore();
+      const out = a.createLinearGradient(0, H - 130, 0, H); out.addColorStop(0, '#0000'); out.addColorStop(1, '#000'); a.globalCompositeOperation = 'destination-out'; a.fillStyle = out; a.fillRect(0, H - 130, W, 130); a.globalCompositeOperation = 'source-over';
+
+      // stars; near letters only the faintest ones stay
+      const words = [...document.querySelectorAll('.top a, .hero h1, .hero p, .hero .go > *, .hero .soon')].map((n) => { const r = n.getBoundingClientRect(); return [r.left - R.left - 18, r.top - R.top - 14, r.right - R.left + 18, r.bottom - R.top + 14]; });
+      const tint = air ? ['255,255,255', '255,255,255', '92,140,196'] : ['255,255,255', '214,228,255', '190,212,255', '255,236,214'];
+      const star = (c, r, l, halo) => {
+        const x = rnd() * W, y = rnd() * H, across = ((x - ex) * 0.6 + (y - ey) * 0.8) / (er * 1.5), keep = rnd(), col = tint[Math.floor(rnd() * tint.length)];
+        if (keep > 0.5 + 0.5 * Math.exp(-across * across)) return; // a few more along the cloud
+        l *= low(y); if (l < 0.03) return;
+        if (words.some(([x0, y0, x1, y1]) => x > x0 && x < x1 && y > y0 && y < y1)) { if (halo || l > 0.4) return; l *= 0.45; }
+        if (halo) { const f = c.createRadialGradient(x, y, 0, x, y, r * 6); f.addColorStop(0, `rgba(${col},${l * 0.34})`); f.addColorStop(0.35, `rgba(${col},${l * 0.08})`); f.addColorStop(1, `rgba(${col},0)`); c.fillStyle = f; c.fillRect(x - r * 6, y - r * 6, r * 12, r * 12); }
+        c.fillStyle = `rgba(${col},${l})`; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+      };
+      const area = W * H, few = air ? 0.45 : 1;
+      for (let i = area / 620 * few; i > 0; i--) star(a, 0.35 + rnd() * 0.35, 0.16 + 0.54 * rnd() ** 2);
+      for (let i = area / 4200 * few; i > 0; i--) star(b, 0.55 + rnd() * 0.4, 0.35 + 0.45 * rnd());
+      for (let i = area / 62000 * few; i > 0; i--) star(b, 0.9 + rnd() * 0.45, 0.75 + 0.25 * rnd(), true);
+    };
+    draw();
+    let wide = innerWidth, wait; addEventListener('resize', () => { if (innerWidth !== wide) { wide = innerWidth; clearTimeout(wait); wait = setTimeout(draw, 150); } });
+    theme.addEventListener('change', draw);
+  })();
+</script>
+<style>
+  .space { --end: 340px; position: absolute; z-index: -1; inset: -100px 0 calc(-1 * var(--end)); overflow: hidden; pointer-events: none;
+    background: linear-gradient(#060914, #0a1020 45%, #0c1424 calc(100% - var(--end)), #11161f calc(100% - 160px), var(--bg)); }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  @media (prefers-color-scheme: light) {
+    /* the way down: night, dawn, day */
+    .space.space { background: linear-gradient(#060914, #0a1122 40%, #0e1b36 calc(100% - var(--end) - 10px), #1c3a66 calc(100% - 262px), #457aaf calc(100% - 184px), #86b2d8 calc(100% - 122px), #bdd8ee calc(100% - 74px), #e4f0f9 calc(100% - 34px), var(--bg)); }
+    .space.air { background: linear-gradient(#cfe0f5, #dfeaf9 45%, #edf4fc calc(100% - var(--end)), var(--bg)); }
+  }
+  @media (prefers-reduced-motion: no-preference) { .near { animation: drift 6s cubic-bezier(.2, .6, .3, 1) both; } }
+  @keyframes drift { from { transform: translate(-12px, 9px); } }
+</style>

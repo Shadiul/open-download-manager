@@ -1,0 +1,44 @@
+---
+import Base from '../layouts/Base.astro';
+import AppShot from '../components/AppShot.astro';
+import { releases, day } from '../lib/release';
+import { notes } from '../lib/notes';
+const all = (await releases()).map((r) => ({ ...r, id: `v${r.version}`, ...notes(r) }));
+// pictures for a release: names from src/assets/app. When a window changes later, keep the old picture under the release's number.
+const pictures: Record<string, { name: string; alt: string }[]> = {
+  '0.4.0': [{ name: 'welcome-browsers', alt: 'The welcome step that adds the extension to your browsers.' }, { name: 'complete-0.4.0', alt: 'The Download complete window, with the file as a card.' }],
+};
+---
+<Base title="Changelog: Open Download Manager" description="Every release of Open Download Manager, newest first: what is new, improved and fixed.">
+  <div class="w">
+    <div class="intro"><h1>Changelog</h1><p>Every release of Open Download Manager, newest first.</p></div>
+    <div class="cols">
+      <nav class="toc" aria-label="Versions">{all.map((r) => <a href={`#${r.id}`}>{r.version}</a>)}</nav>
+      <div>{all.map((r) => (
+        <article id={r.id}>
+          <div class="vh"><h2>{r.version}</h2><time class="dim" datetime={r.date}>{day(r.date)}</time><a href={r.page}>Files for {r.version}</a></div>
+          {r.sum && <p class="sum">{r.sum}</p>}
+          {pictures[r.version] && <div class="im">{pictures[r.version].map((p) => <AppShot {...p} />)}</div>}
+          {r.groups.map((g) => <><h3>{g.kind}</h3><ul>{g.items.map((i) => <li set:html={i} />)}</ul></>)}
+        </article>))}</div>
+    </div>
+  </div>
+</Base>
+<style>
+  .intro { padding: 52px 0 40px; } h1 { font-size: clamp(34px, 4.6vw, 48px); } .intro p { font-size: 17px; color: var(--dim); margin-top: 10px; }
+  .cols { display: grid; grid-template-columns: 200px 1fr; gap: 64px; } .toc { border-top: 1px solid var(--line); padding-top: 24px; font-size: 15px; position: sticky; top: 0; align-self: start; } .toc a { display: block; padding: 6px 0 6px 14px; border-left: 2px solid var(--line); color: var(--dim); text-decoration: none; } .toc a:hover, .toc a.on { color: var(--ink); border-color: var(--acc); } .toc a.on { font-weight: 600; }
+  article { border-top: 1px solid var(--line); padding: 24px 0 64px; scroll-margin-top: 0; } .vh { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; } h2 { font-size: 30px; } .vh a { margin-left: auto; font-size: 14.5px; } .sum { font-size: 18px; margin-top: 4px; }
+  h3 { font-size: 15.5px; margin: 28px 0 8px; } li { padding: 6px 0 6px 18px; position: relative; color: var(--dim); max-width: 78ch; } li :global(b) { color: var(--ink); font-weight: 600; } li::before { content: ''; position: absolute; left: 2px; top: 16px; width: 5px; height: 5px; border-radius: 5px; background: var(--dim); opacity: .5; }
+  .im { display: grid; grid-template-columns: 1fr .9fr; gap: 28px; margin-top: 26px; align-items: start; }
+  @media (max-width: 760px) { .intro { padding: 32px 0 24px; } .cols { grid-template-columns: 1fr; gap: 26px; } .toc { position: static; display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0; border: 0; } .toc a { border: 0; padding: 4px 0; } .im { grid-template-columns: 1fr; } }
+</style>
+<script>
+  // mark the version being read
+  const links = new Map([...document.querySelectorAll<HTMLAnchorElement>('.toc a')].map((a) => [a.hash.slice(1), a]));
+  const mark = () => {
+    const all = [...document.querySelectorAll<HTMLElement>('article')], end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2;
+    const on = end && scrollY > 0 ? all.at(-1)! : all.filter((a) => a.getBoundingClientRect().top < 140).at(-1) ?? all[0];
+    for (const [id, a] of links) a.classList.toggle('on', id === on.id);
+  };
+  addEventListener('scroll', mark, { passive: true }); mark();
+</script>
