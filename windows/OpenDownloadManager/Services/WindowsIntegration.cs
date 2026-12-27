@@ -189,18 +189,29 @@ public static class MarkOfTheWeb
 
 public static class Shell
 {
-    public static void Open(string path)
+    /// <summary>
+    /// Opens a file or a link with its app. Null when that worked, else what went wrong; empty when
+    /// the user answered No to Windows' own question, which needs no message.
+    /// </summary>
+    public static string? Open(string path)
     {
-        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
-        catch { /* no app for this file type: Windows shows nothing; nothing to do */ }
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            return null;
+        }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { return ""; } // ERROR_CANCELLED
+        catch (Exception e) { return e.Message; }
     }
 
-    /// <summary>Opens Explorer with the file selected, or the folder if the file is gone.</summary>
-    public static void ShowInFolder(string? file, string folder)
+    /// <summary>Opens Explorer with the file selected, or the folder if the file is gone. False when both are gone.</summary>
+    public static bool ShowInFolder(string? file, string folder)
     {
         if (!string.IsNullOrEmpty(file) && File.Exists(file))
             Process.Start("explorer.exe", $"/select,\"{file}\"");
         else if (Directory.Exists(folder))
             Process.Start("explorer.exe", $"\"{folder}\"");
+        else return false;
+        return true;
     }
 }

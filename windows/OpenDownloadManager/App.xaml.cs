@@ -220,7 +220,7 @@ public partial class App : Application
             ToolTipText = AppPaths.AppName,
             IconSource = TrayIcon(),
             NoLeftClickDelay = true,
-            LeftClickCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() => ToggleFlyout(byKeyboard: false)),
+            LeftClickCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() => ToggleFlyout()),
             DoubleClickCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() => { _flyout?.Close(); ShowWindow(); }),
             RightClickCommand = new CommunityToolkit.Mvvm.Input.RelayCommand(() =>
             {
@@ -235,7 +235,7 @@ public partial class App : Application
             switch (e.KeyboardEvent)
             {
                 case H.NotifyIcon.Core.KeyboardEvent.Select or H.NotifyIcon.Core.KeyboardEvent.KeySelect:
-                    ToggleFlyout(byKeyboard: true);
+                    ToggleFlyout();
                     break;
                 case H.NotifyIcon.Core.KeyboardEvent.ContextMenu:
                     var r = TrayIconRect();
@@ -249,12 +249,12 @@ public partial class App : Application
 
     private long _lastToggle;
 
-    private void ToggleFlyout(bool byKeyboard)
+    private void ToggleFlyout()
     {
         // The keyboard can arrive twice (select and key-select) for one press.
         if (_flyout is null || Environment.TickCount64 - _lastToggle < 150) return;
         _lastToggle = Environment.TickCount64;
-        _flyout.Toggle(TrayIconRect(), byKeyboard);
+        _flyout.Toggle(TrayIconRect());
     }
 
     /// <summary>Where the icon is on screen, in physical pixels; the cursor when Windows cannot say (in the overflow).</summary>

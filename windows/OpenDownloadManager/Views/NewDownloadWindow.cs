@@ -24,7 +24,6 @@ namespace OpenDownloadManager.Views;
 public sealed class NewDownloadWindow : ToolWindow
 {
     private const int MaxRecent = 5;
-    private static readonly FontFamily Display = new("Segoe UI Variable Display");
 
     private readonly CoreClient _core;
     private readonly DownloadItem _item;
@@ -67,7 +66,6 @@ public sealed class NewDownloadWindow : ToolWindow
         // ----- the file: icon, name (extension locked beside it), category · size · site -----
         _name = new TextBox
         {
-            FontFamily = Display,
             FontSize = 18,
             FontWeight = FontWeights.SemiBold,
             Padding = new Thickness(6, 2, 6, 3),
@@ -133,7 +131,6 @@ public sealed class NewDownloadWindow : ToolWindow
         // ----- where it goes: folder chips, then the path (typed, or filled by a chip) and Browse -----
         _path = new TextBox
         {
-            FontFamily = new FontFamily("Cascadia Mono, Consolas"),
             FontSize = 12,
             Padding = new Thickness(6, 4, 6, 4),
             Margin = new Thickness(-7, 0, 0, 0),
@@ -343,7 +340,7 @@ public sealed class NewDownloadWindow : ToolWindow
     {
         var content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         content.Children.Add(new FontIcon { Glyph = glyph, FontSize = 14, VerticalAlignment = VerticalAlignment.Center });
-        content.Children.Add(new TextBlock { Text = label, FontSize = 13, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
+        content.Children.Add(new TextBlock { Text = label, FontSize = 12, MaxWidth = 160, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center });
         if (on)
             content.Children.Add(new FontIcon { Glyph = "\uE73E", FontSize = 12, VerticalAlignment = VerticalAlignment.Center, Foreground = ThemeColors.Brush(() => ThemeColors.AccentText, "accentText") });
         if (menu)

@@ -198,7 +198,10 @@
                         <Button x:Name="StatusButton" ToolTipService.ToolTip="Show: any status" AutomationProperties.Name="Filter by status">
                             <StackPanel Orientation="Horizontal" Spacing="8">
                                 <Grid>
-                                    <FontIcon Glyph="&#xE71C;" FontSize="16" />
+                                    <!-- Drawn like the font's own icons, one pixel lines in a 16 px square: the font has only a funnel. -->
+                                    <Path Width="16" Height="16" Stroke="{ThemeResource TextFillColorPrimaryBrush}" StrokeThickness="1"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Data="M1.5,4.5H14.5 M4,8.5H12 M6.5,12.5H9.5" />
                                     <!-- A dot while a filter is on. -->
                                     <Ellipse x:Name="StatusDot" Width="7" Height="7" Margin="0,-3,-5,0" HorizontalAlignment="Right" VerticalAlignment="Top"
                                              Fill="{ThemeResource AccentFillColorDefaultBrush}" Visibility="Collapsed" />
@@ -234,8 +237,10 @@
                         </Button>
                         <!-- One click steps through the row densities; theme and the rest live in Settings. -->
                         <Button x:Name="DensityButton" Click="OnDensityToggle" AutomationProperties.Name="Row density">
-                            <!-- Rows drawn at the current density: four thin, three, or two thick. -->
-                            <Path x:Name="DensityIcon" Width="16" Height="16" Fill="{ThemeResource TextFillColorPrimaryBrush}" />
+                            <!-- The space between rows; drawn, as the icon font has nothing for it. -->
+                            <Path Width="16" Height="16" Stroke="{ThemeResource TextFillColorPrimaryBrush}" StrokeThickness="1"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Data="M3.5,2.5V14.5 M1.5,4.5L3.5,2.5L5.5,4.5 M1.5,12.5L3.5,14.5L5.5,12.5 M8.5,3.5H14.5 M8.5,8.5H14.5 M8.5,13.5H14.5" />
                         </Button>
                     </StackPanel>
                 </Grid>

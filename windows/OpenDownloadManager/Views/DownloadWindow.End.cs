@@ -124,7 +124,7 @@ public sealed partial class DownloadWindow
         rows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ValueColumn) });
         rows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _folderButton = AddRow(rows, Text(secondary: true, text: "Folder"), _folderValue, "Copy the folder path", () => _item.SaveDir,
-            () => Shell.ShowInFolder(_item.IsCompleted ? _item.FilePath : null, _item.SaveDir));
+            ShowFolder);
         _sourceButton = AddRow(rows, _sourceLabel, _sourceValue, "Copy the link", () => _item.Url, OpenSource);
         _folderButton.SizeChanged += (_, _) => FitFolder();
 
@@ -133,7 +133,12 @@ public sealed partial class DownloadWindow
         _afterRing = new ProgressRing { IsActive = false, Width = 16, Height = 16, Visibility = Visibility.Collapsed };
         _afterText = new TextBlock { Style = TextStyle(false, true), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         _afterButton = new Button { Content = "Open folder", VerticalAlignment = VerticalAlignment.Center };
-        _afterButton.Click += (_, _) => { if (_extracted is { Length: > 1 } f) Shell.ShowInFolder(null, f); };
+        _afterButton.Click += (_, _) =>
+        {
+            if (_extracted is not { Length: > 1 } f) return;
+            if (Shell.ShowInFolder(null, f)) Close();
+            else ShowProblem("The extracted folder isn't there any more. It may have been moved or deleted.");
+        };
         _afterRow = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 0, 0, 0), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         _afterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ValueColumn - 12 - 12) });
         _afterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -255,6 +260,7 @@ public sealed partial class DownloadWindow
             _endSub.Text = string.Join("  ·  ", parts);
             _endSub.Style = TextStyle(false, true);
             _endHint.Text = "";
+            _endHint.Style = TextStyle(true, true);
         }
         else
         {
@@ -448,21 +454,70 @@ public sealed partial class DownloadWindow
 
     private void SecondaryAction()
     {
-        if (_item.IsCompleted) Shell.ShowInFolder(_item.FilePath, _item.SaveDir);
+        if (_item.IsCompleted) ShowFolder();
         else _ = TogglePause();
     }
 
+    // Once the download is complete, an action that worked closes the window; one that didn't says why
+    // and leaves it open. Copying leaves it open too: nothing else shows that it happened.
+
     private void OpenFile()
     {
-        if (_item.FilePath is { } p) Shell.Open(p);
-        Close();
+        if (_item.FilePath is not { } path || !System.IO.File.Exists(path)) ShowProblem(FileGone);
+        else CloseAfter(Shell.Open(path));
+    }
+
+    private const string FileGone = "The file isn't there any more. It may have been moved or deleted.";
+
+    private void ShowFolder()
+    {
+        var opened = Shell.ShowInFolder(_item.IsCompleted ? _item.FilePath : null, _item.SaveDir);
+        if (!_item.IsCompleted) return;
+        if (!opened) ShowProblem("The folder isn't there any more. It may have been moved or deleted.");
+        else if (_item.FilePath is not { } path || !System.IO.File.Exists(path)) ShowProblem(FileGone);
+        else Close();
     }
 
     private void OpenSource()
     {
         // The page the link came from; without one, opening the link would only download it again.
-        if (!string.IsNullOrEmpty(_item.PageUrl)) Shell.Open(_item.PageUrl);
-        else Copy(_item.Url);
+        if (string.IsNullOrEmpty(_item.PageUrl)) Copy(_item.Url);
+        else if (_item.IsCompleted) CloseAfter(Shell.Open(_item.PageUrl));
+        else Shell.Open(_item.PageUrl);
+    }
+
+    private void OpenWith()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL {_item.FilePath}"));
+            Close();
+        }
+        catch (Exception e) { ShowProblem(e.Message); }
+    }
+
+    /// <summary>Calls the engine; a refusal shows in the window. True when it did as asked.</summary>
+    private async Task<bool> Ask(object request)
+    {
+        var reply = await _core.CallAsync(request);
+        if (reply["ok"]?.GetValue<bool>() != false) return true;
+        ShowProblem(reply["error"]?.GetValue<string>() ?? "That didn't work.");
+        return false;
+    }
+
+    /// <summary><paramref name="problem"/> is what <see cref="Shell.Open"/> returned.</summary>
+    private void CloseAfter(string? problem)
+    {
+        if (problem is null) Close();
+        else if (problem.Length > 0) ShowProblem(problem);
+    }
+
+    private void ShowProblem(string text)
+    {
+        _endHint.Text = text;
+        _endHint.Style = ThemedStyles.Get("TextBlock", "CaptionTextBlockStyle", ("Foreground", "SystemFillColorCriticalBrush"));
+        _endHint.Visibility = Visibility.Visible;
+        FitHeight();
     }
 
     private static void Copy(string text)
@@ -513,11 +568,11 @@ public sealed partial class DownloadWindow
         if (i.IsCompleted)
         {
             var exists = i.FilePath is { } p && System.IO.File.Exists(p);
-            Item("Open with…", "", () => Process.Start(new ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL {i.FilePath}"))).IsEnabled = exists;
+            Item("Open with…", "", OpenWith).IsEnabled = exists;
             Item("Copy file path", "", () => Copy(i.FilePath ?? ""), "Ctrl+C");
             Item("Copy download link", "", () => Copy(i.Url));
             menu.Items.Add(new MenuFlyoutSeparator());
-            Item("Download again", "", async () => await _core.CallAsync(new { type = "redownload", id = i.Id }));
+            Item("Download again", "", async () => await Ask(new { type = "redownload", id = i.Id })); // the window goes back to showing progress
             Item("Delete file…", "", async () => await DeleteFile()).IsEnabled = exists;
         }
         else
@@ -547,8 +602,7 @@ public sealed partial class DownloadWindow
             RequestedTheme = ((FrameworkElement)Content).ActualTheme,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await _core.CallAsync(new { type = "remove", id = _item.Id, deleteFile = true });
-        Close();
+        if (await Ask(new { type = "remove", id = _item.Id, deleteFile = true })) Close();
     }
 
     /// <summary>Esc closes; Enter does the main action when focus isn't on a button; Ctrl+C copies the file's path.</summary>

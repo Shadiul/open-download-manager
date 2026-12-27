@@ -164,19 +164,9 @@ public sealed partial class MainWindow : Window
         ShowDensity();
     }
 
-    /// <summary>Each density as rows in a 16 px square.</summary>
-    private static readonly Dictionary<string, string> DensityShapes = new()
-    {
-        ["compact"] = "M2,2.25H14V3.75H2Z M2,6.25H14V7.75H2Z M2,10.25H14V11.75H2Z M2,14.25H14V15.75H2Z",
-        ["standard"] = "M2,2.5H14V4.25H2Z M2,7.25H14V9H2Z M2,12H14V13.75H2Z",
-        ["comfortable"] = "M2,2.5H14V6.5H2Z M2,9.5H14V13.5H2Z",
-    };
-
     private void ShowDensity()
     {
         var current = ViewSettings.Current.Density;
-        DensityIcon.Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(
-            typeof(Microsoft.UI.Xaml.Media.Geometry), DensityShapes.GetValueOrDefault(current, DensityShapes["standard"]));
         var next = Densities[(Array.IndexOf(Densities, current) + 1) % Densities.Length];
         static string Name(string d) => char.ToUpperInvariant(d[0]) + d[1..];
         ToolTipService.SetToolTip(DensityButton, $"Rows: {Name(current)}. Click for {Name(next)}.");
