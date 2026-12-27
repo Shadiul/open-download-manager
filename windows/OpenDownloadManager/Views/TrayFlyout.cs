@@ -27,8 +27,10 @@ namespace OpenDownloadManager.Views;
 /// "when downloads finish" action, and the way to the full window. The files that finished last are
 /// listed below the downloads. It closes when it loses focus or on Esc.
 ///
-/// It only does work while it is open: a half-second tick reads the downloads, and the rows (with
-/// their fill animation) are taken down when it closes.
+/// To open at once it is kept ready while closed: laid out and drawn, but cloaked (Windows' word for
+/// a window that is there and not shown). A click refreshes it, waits for that frame and lifts the
+/// cloak. While closed it does no work: the half-second tick and the rows' fill animations are stopped,
+/// and only the rows that fit without scrolling are kept.
 /// </summary>
 public sealed class TrayFlyout : Window
 {
@@ -59,9 +61,19 @@ public sealed class TrayFlyout : Window
     private readonly TextBlock _whenDoneText;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly Dictionary<ulong, Row> _rows = [];
+    private readonly List<Row> _finished = [];
     private List<ulong> _order = [];
+    /// <summary>The rows that show without scrolling. The rest of a long list follows once the flyout is on screen.</summary>
+    private const int FirstRows = 6;
+    private int _most = FirstRows;
+    private bool _ready;
+    private int _opening;
+    private DispatcherTimer? _idle;
     private RectInt32 _anchor;
-    private long _closedAt;
+    private long _closedAt, _openedAt;
+    /// <summary>Whether this opening has already asked for the focus a second time, and what kept it if that failed too.</summary>
+    private bool _askedAgain;
+    private IntPtr? _inFront;
 
     public bool IsOpen { get; private set; }
 
@@ -277,9 +289,18 @@ public sealed class TrayFlyout : Window
 
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated && IsOpen) Close();
+            if (e.WindowActivationState == WindowActivationState.Deactivated) FocusLost();
         };
-        _tick.Tick += (_, _) => Refresh();
+        _tick.Tick += (_, _) =>
+        {
+            // Open without the focus: another window coming to the front closes it, as losing the focus would.
+            if (_inFront is { } before && GetForegroundWindow() is var now && now != before)
+            {
+                _inFront = null;
+                if (now != Hwnd) { Close(); return; }
+            }
+            Refresh();
+        };
         ThemeColors.Changed += () => { if (IsOpen) { foreach (var row in _rows.Values) row.Update(); } };
         // Closed by the X of Alt+F4: keep the window, only hide it.
         AppWindow.Closing += (_, e) => { e.Cancel = true; Close(); };
@@ -296,31 +317,111 @@ public sealed class TrayFlyout : Window
         Open(anchor);
     }
 
+    /// <summary>
+    /// A click elsewhere closes the flyout. While it is still opening, though, Windows sometimes hands the
+    /// focus straight back to the window before it; closing then would swallow the click on the icon.
+    /// </summary>
+    private void FocusLost()
+    {
+        if (!IsOpen) return;
+        var front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, out var owner);
+        if (_askedAgain || Environment.TickCount64 - _openedAt > 250 || (owner == Environment.ProcessId && front != Hwnd)) { Close(); return; }
+        _askedAgain = true;
+        var opening = _opening;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsOpen || opening != _opening) return;
+            SetForegroundWindow(Hwnd);
+            var now = GetForegroundWindow();
+            if (now != Hwnd) _inFront = now;
+        });
+    }
+
     public void Open(RectInt32 anchor)
     {
+        _openedAt = Environment.TickCount64;
+        _askedAgain = false;
+        _inFront = null;
         _anchor = anchor;
         IsOpen = true;
+        var opening = ++_opening;
+        _idle?.Stop();
+        _most = FirstRows;
         _link.Text = "";
         _linkError.Visibility = Visibility.Collapsed;
         _total.DataContext = _totals;
         ShowQueueAction(AfterDownload.QueueAction(_core));
         Refresh();
-        var visual = ElementCompositionPreview.GetElementVisual(_root);
-        visual.Opacity = 0;
-        Place(FlyoutWidth, 480);
+        _scroll.ChangeView(null, 0, null, disableAnimation: true);
+        var first = !_ready;
+        if (first) { Cloak(true); Place(FlyoutWidth, 480); AppWindow.Show(); }
+        Fit();
         FocusNothing();
-        AppWindow.Show();
         Activate();
         SetForegroundWindow(Hwnd);
         _tick.Start();
-        // Size it to its content once laid out, then slide it in.
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-        {
-            if (!IsOpen) return;
-            Fit();
-            FocusNothing();
-            Reveal();
-        });
+        _root.UpdateLayout();
+        Uncover(opening, first);
+    }
+
+    /// <summary>Lifts the cloak once the refreshed content has been drawn, so nothing half-made is ever seen.</summary>
+    private async void Uncover(int opening, bool first)
+    {
+        var compositor = ElementCompositionPreview.GetElementVisual(_root).Compositor;
+        // Opened before it was ready: the window's very first frames are still blank, and it may not know its scale yet.
+        if (first) await compositor.RequestCommitAsync();
+        // With nothing of the app on screen the compositor can take 100 ms or more to wake up for that frame.
+        // What was prepared is as good as right already, so it is not worth waiting for.
+        var drawn = compositor.RequestCommitAsync().AsTask();
+        await (first ? drawn : Task.WhenAny(drawn, Task.Delay(20)));
+        if (!IsOpen || opening != _opening) return;
+        if (first) { Fit(); FocusNothing(); }
+        Glide();
+        Cloak(false);
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => ShowMore(opening));
+    }
+
+    /// <summary>Adds the rest of a long list, a few rows at a time.</summary>
+    private void ShowMore(int opening)
+    {
+        if (!IsOpen || opening != _opening || _rows.Count < _most) return;
+        _most += FirstRows;
+        Refresh();
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => ShowMore(opening));
+    }
+
+    /// <summary>Gets the flyout ready a moment after the app has started, when it has nothing better to do.</summary>
+    public void PrepareWhenIdle()
+    {
+        _idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        _idle.Tick += (_, _) => { _idle.Stop(); PrepareSoon(); };
+        _idle.Start();
+    }
+
+    public void PrepareSoon() => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+    {
+        if (IsOpen || _ready) return;
+        _most = FirstRows;
+        Fill();
+        Cloak(true);
+        Place(FlyoutWidth, _root.DesiredSize.Height);
+        AppWindow.Show(activateWindow: false);
+        _ready = true;
+    });
+
+    /// <summary>Closed and not kept ready: for the tray icon's menu, which borrows this window and must give the focus back.</summary>
+    public void StandDown()
+    {
+        Close();
+        _ready = false;
+        AppWindow.Hide();
+    }
+
+    private void Cloak(bool on)
+    {
+        var value = on ? 1 : 0;
+        DwmSetWindowAttribute(Hwnd, 13, ref value, sizeof(int)); // DWMWA_CLOAK
     }
 
     public new void Close()
@@ -329,20 +430,30 @@ public sealed class TrayFlyout : Window
         IsOpen = false;
         _closedAt = Environment.TickCount64;
         _tick.Stop();
+        // Hidden first, not only cloaked, so Windows gives the focus back to the window before it.
         AppWindow.Hide();
-        // Take the rows down: their fills stop listening and animating while the flyout is hidden.
-        _list.Children.Clear();
-        _recent.Children.Clear();
-        _rows.Clear();
-        _order = [];
+        _ready = false;
+        // The fills stop listening and animating, and a long list's extra rows go.
+        foreach (var row in _rows.Values) row.Rest();
+        foreach (var id in _order.Skip(FirstRows))
+        {
+            _list.Children.Remove(_rows[id].Root);
+            _rows.Remove(id);
+        }
+        _order = _order.Take(FirstRows).ToList();
         _total.DataContext = null;
+        PrepareSoon();
     }
 
     // ----- contents -----
 
     private void Refresh()
     {
-        if (!IsOpen) return;
+        if (IsOpen) Fill();
+    }
+
+    private void Fill()
+    {
         var all = _vm.All.ToList();
         var pending = all.Where(i => !i.IsCompleted)
             .OrderBy(i => i.IsActive ? 0 : i.IsFailed ? 1 : i.State == "paused" ? 2 : 3)
@@ -353,7 +464,7 @@ public sealed class TrayFlyout : Window
         _listBand.Visibility = nothing ? Visibility.Collapsed : Visibility.Visible;
 
         var heightBefore = _root.DesiredSize.Height;
-        ShowRows(pending);
+        ShowRows(pending.Take(_most).ToList());
         if (!nothing) ShowTotals(pending);
         // Fewer finished files under a long list, so the flyout keeps to a small screen.
         ShowRecent(all, Math.Clamp(5 - pending.Count, 1, 3));
@@ -398,16 +509,23 @@ public sealed class TrayFlyout : Window
         var order = items.Select(i => i.Id).ToList();
         if (!order.SequenceEqual(_order))
         {
-            foreach (var gone in _rows.Keys.Except(order).ToList()) _rows.Remove(gone);
-            _list.Children.Clear();
-            foreach (var item in items)
+            foreach (var gone in _rows.Keys.Except(order).ToList()) { _rows[gone].Rest(); _rows.Remove(gone); }
+            // Rows that are already in place stay; only what comes after them is put in again.
+            var same = 0;
+            while (same < order.Count && same < _order.Count && order[same] == _order[same]) same++;
+            while (_list.Children.Count > same) _list.Children.RemoveAt(_list.Children.Count - 1);
+            foreach (var item in items.Skip(same))
             {
                 if (!_rows.TryGetValue(item.Id, out var row)) _rows[item.Id] = row = new Row(this, item, finished: false);
                 _list.Children.Add(row.Root);
             }
             _order = order;
         }
-        foreach (var row in _rows.Values) row.Update();
+        foreach (var row in _rows.Values)
+        {
+            row.Update();
+            if (IsOpen) row.Wake();
+        }
     }
 
     private void ShowRecent(List<DownloadItem> all, int most)
@@ -416,12 +534,15 @@ public sealed class TrayFlyout : Window
         _recentBand.Visibility = latest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         var shown = latest.Select(i => (i.Id, i.StateText)).ToList();
         if (shown.SequenceEqual(_recent.Children.OfType<FrameworkElement>().Select(e => ((ulong, string))e.Tag))) return;
+        foreach (var row in _finished) row.Rest();
+        _finished.Clear();
         _recent.Children.Clear();
         foreach (var item in latest)
         {
             var row = new Row(this, item, finished: true);
             row.Root.Tag = (item.Id, item.StateText);
             row.Update();
+            _finished.Add(row);
             _recent.Children.Add(row.Root);
         }
     }
@@ -563,28 +684,21 @@ public sealed class TrayFlyout : Window
         return GetDpiForMonitor(monitor, 0, out var dpi, out _) == 0 ? dpi : 96;
     }
 
-    private void Reveal()
+    /// <summary>The content settles upwards as the flyout appears. It is readable from the first frame, so it does not fade.</summary>
+    private void Glide()
     {
         var visual = ElementCompositionPreview.GetElementVisual(_root);
         var animation = ViewSettings.Current.Animation;
         if (animation == "off" || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
-        {
-            visual.Opacity = 1;
             return;
-        }
         var compositor = visual.Compositor;
-        var duration = TimeSpan.FromMilliseconds(animation == "lively" ? 280 : 180);
+        var duration = TimeSpan.FromMilliseconds(animation == "lively" ? 260 : 160);
         var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1f));
-        var fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(0, 0);
-        fade.InsertKeyFrame(1, 1, ease);
-        fade.Duration = duration;
         var rise = compositor.CreateVector3KeyFrameAnimation();
         ElementCompositionPreview.SetIsTranslationEnabled(_root, true);
         rise.InsertKeyFrame(0, new Vector3(0, animation == "lively" ? 16 : 8, 0));
         rise.InsertKeyFrame(1, Vector3.Zero, ease);
         rise.Duration = duration;
-        visual.StartAnimation("Opacity", fade);
         visual.StartAnimation("Translation", rise);
     }
 
@@ -654,7 +768,6 @@ public sealed class TrayFlyout : Window
             _item = item;
             _finished = finished;
             _fill = FillGrid(double.NaN, 6);
-            _fill.DataContext = finished ? null : item;
             if (!finished) _fill.Loaded += (_, _) => RowFill.Attach(_fill);
 
             _name = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Style = ThemedStyles.Text() };
@@ -701,11 +814,34 @@ public sealed class TrayFlyout : Window
                 if (finished) { if (item.FilePath is { } path) Shell.Open(path); }
                 else App.Current?.ShowProgressWindow(item);
             };
-            item.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(DownloadItem.Icon)) ShowIcon();
-            };
             ShowIcon();
+            Wake();
+        }
+
+        private bool _awake;
+
+        /// <summary>Follows the download: its icon, and its fill with the moving light.</summary>
+        public void Wake()
+        {
+            // A finished one has no fill to move, and its icon may still arrive while the flyout is closed.
+            if (_awake || !(_owner.IsOpen || _finished)) return;
+            _awake = true;
+            _item.PropertyChanged += OnItemChanged;
+            if (!_finished) _fill.DataContext = _item;
+        }
+
+        /// <summary>Stops following it, while the flyout is closed or once the row is gone.</summary>
+        public void Rest()
+        {
+            if (!_awake) return;
+            _awake = false;
+            _item.PropertyChanged -= OnItemChanged;
+            _fill.DataContext = null;
+        }
+
+        private void OnItemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(DownloadItem.Icon)) ShowIcon();
         }
 
         private bool FocusWithin() => FocusManager.GetFocusedElement(Root.XamlRoot) is DependencyObject f && IsWithin(f, Root);
@@ -836,6 +972,8 @@ public sealed class TrayFlyout : Window
     }
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int processId);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
 }

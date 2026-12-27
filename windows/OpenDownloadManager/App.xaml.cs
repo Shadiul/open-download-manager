@@ -268,6 +268,7 @@ public partial class App : Application
             }),
         };
         _tray.ForceCreate();
+        _flyout.PrepareWhenIdle();
         // Keyboard: Enter or Space on the icon (Win+B, then arrows) opens the flyout; the menu key, the menu.
         _tray.TrayIcon.MessageWindow.KeyboardEventReceived += (_, e) => _ui?.TryEnqueue(() =>
         {
@@ -317,7 +318,7 @@ public partial class App : Application
     private void ShowTrayMenu(int x, int y)
     {
         if (_core is null || _flyout is null) return;
-        _flyout.Close();
+        _flyout.StandDown();
         var core = _core;
         var all = _vm?.All.ToList() ?? [];
         var current = AfterDownload.QueueAction(core);
@@ -340,6 +341,7 @@ public partial class App : Application
             new Services.TrayMenu.Command("Settings", ShowSettings),
             new Services.TrayMenu.Command("Exit", Quit),
         ], ThemeColors.IsDark);
+        _flyout.PrepareSoon();
     }
 
     public void ShowAddDialog(string? url)

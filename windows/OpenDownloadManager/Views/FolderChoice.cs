@@ -69,7 +69,13 @@ public sealed partial class FolderChoice : StackPanel
     public string Folder
     {
         get => _path.Text.Trim();
-        set => _path.Text = value;
+        set
+        {
+            _path.Text = value;
+            // Not left to TextChanged: a change made before the window is on screen may not raise it, and the
+            // category button would keep the category from before the file's name was known.
+            ShowChips();
+        }
     }
 
     /// <summary>What is wrong with the folder, or null.</summary>
