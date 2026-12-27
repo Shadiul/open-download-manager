@@ -23,6 +23,7 @@ use crate::limiter::RateLimiter;
 use crate::protocol::{DownloadRequest, MediaKind};
 use crate::settings::{Settings, WhenDone};
 use crate::store::Store;
+use crate::torrent::{self, TorrentJob, TorrentMeta, Torrents};
 use crate::{naming, video};
 
 const SETTINGS_KEY: &str = "settings";
@@ -35,6 +36,12 @@ pub struct ManagerConfig {
     pub default_download_dir: PathBuf,
     /// Holds yt-dlp and ffmpeg.
     pub tools_dir: PathBuf,
+    /// Keeps the `.torrent` files and what is known about their pieces.
+    pub torrents_dir: PathBuf,
+    /// Torrents talk to this computer only (for tests).
+    pub torrents_local: bool,
+    /// No sharing while the connection is metered.
+    pub metered: bool,
 }
 
 /// Something the UI should show.
@@ -57,6 +64,12 @@ pub enum Event {
     /// Downloads running right now; the app keeps the computer awake while this is above zero.
     Activity {
         active: usize,
+    },
+    /// The browser handed over a `.torrent` file; the app asks what to do with it (`torrentInfo`).
+    TorrentOffered {
+        offer: u64,
+        url: String,
+        name: String,
     },
     Error {
         message: String,
@@ -82,6 +95,23 @@ pub enum Command {
         cookies: Option<String>,
         #[serde(default)]
         user_agent: Option<String>,
+    },
+    /// What a torrent holds, from a magnet link, an address, a file, or a browser's offer:
+    /// `{ ok, torrent: { infoHash, name, folder, files } }`. A magnet link can take a while.
+    TorrentInfo {
+        #[serde(default)]
+        source: String,
+        #[serde(default)]
+        offer: Option<u64>,
+    },
+    /// Starts or stops sharing a finished torrent.
+    SetSharing {
+        id: u64,
+        on: bool,
+    },
+    StopSharingAll,
+    SetMetered {
+        metered: bool,
     },
     Pause {
         id: u64,
@@ -154,6 +184,9 @@ pub struct AddSpec {
     pub start: Option<bool>,
     /// Paused until the user confirms it in the new-download window.
     pub confirm: bool,
+    /// A torrent that `torrentInfo` has read, and the files to leave out.
+    pub info_hash: Option<String>,
+    pub skipped_files: Vec<usize>,
 }
 
 impl From<DownloadRequest> for AddSpec {
@@ -173,14 +206,25 @@ impl From<DownloadRequest> for AddSpec {
             title: r.page_title.filter(|s| !s.is_empty()),
             start: Some(true),
             confirm: false,
+            info_hash: None,
+            skipped_files: Vec::new(),
         }
     }
 }
 
 enum Msg {
-    Command(Command, oneshot::Sender<Value>),
+    Command(Box<Command>, oneshot::Sender<Value>),
     Browser(Vec<DownloadRequest>, oneshot::Sender<Result<(), String>>),
-    Finished { id: u64, run_id: u64, outcome: Outcome },
+    Finished {
+        id: u64,
+        run_id: u64,
+        outcome: Outcome,
+    },
+    /// Sharing has started or stopped, or could not start.
+    Shared {
+        id: u64,
+        result: Result<bool, String>,
+    },
     Shutdown(oneshot::Sender<()>),
 }
 
@@ -189,6 +233,7 @@ enum Msg {
 pub struct Manager {
     tx: mpsc::UnboundedSender<Msg>,
     tools_dir: PathBuf,
+    torrents: Arc<Torrents>,
 }
 
 impl Manager {
@@ -198,12 +243,13 @@ impl Manager {
         let tools_dir = config.tools_dir.clone();
         let store = Arc::new(store);
         let actor = Actor::new(store.clone(), config, sink, tx.clone());
+        let torrents = actor.torrents.clone();
         let update_tools = actor.settings.auto_update_tools;
         tokio::spawn(actor.run(rx));
         if update_tools {
             tokio::spawn(update_tools_daily(store, tools_dir.clone()));
         }
-        Self { tx, tools_dir }
+        Self { tx, tools_dir, torrents }
     }
 
     pub async fn command(&self, cmd: Command) -> Value {
@@ -214,8 +260,14 @@ impl Manager {
                 Err(e) => json!({ "ok": false, "error": e }),
             };
         }
+        if let Command::TorrentInfo { source, offer } = cmd {
+            return match self.torrents.info(&source, offer).await {
+                Ok(torrent) => json!({ "ok": true, "torrent": torrent }),
+                Err(e) => json!({ "ok": false, "error": e }),
+            };
+        }
         let (reply, rx) = oneshot::channel();
-        if self.tx.send(Msg::Command(cmd, reply)).is_err() {
+        if self.tx.send(Msg::Command(Box::new(cmd), reply)).is_err() {
             return stopped();
         }
         rx.await.unwrap_or_else(|_| stopped())
@@ -248,6 +300,7 @@ impl Manager {
         if self.tx.send(Msg::Shutdown(reply)).is_ok() {
             let _ = rx.await;
         }
+        let _ = tokio::time::timeout(Duration::from_secs(3), self.torrents.shutdown()).await;
     }
 }
 
@@ -281,8 +334,21 @@ struct Running {
     requeue: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ShareState {
+    Off,
+    /// Starting or stopping; `Msg::Shared` follows.
+    Changing,
+    On,
+}
+
 struct Entry {
     rec: JobRecord,
+    /// For torrents: what is in it.
+    torrent: Option<Arc<TorrentMeta>>,
+    share_state: ShareState,
+    /// Bytes sent when last looked at, since the torrent last started.
+    last_uploaded: u64,
     run: Option<Running>,
     last_bytes: u64,
     last_at: Instant,
@@ -293,7 +359,51 @@ struct Entry {
     pending_edit: Option<(Option<String>, Option<String>)>,
 }
 
+impl Entry {
+    fn new(rec: JobRecord, torrent: Option<Arc<TorrentMeta>>) -> Self {
+        Self {
+            rec,
+            torrent,
+            share_state: ShareState::Off,
+            last_uploaded: 0,
+            run: None,
+            last_bytes: 0,
+            last_at: Instant::now(),
+            removing: None,
+            pending_edit: None,
+        }
+    }
+
+    /// Adds what was sent since the last look to the total.
+    fn count_uploaded(&mut self, now: u64) {
+        // The count starts again at zero each time the torrent starts.
+        self.rec.job.uploaded += if now < self.last_uploaded { now } else { now - self.last_uploaded };
+        self.last_uploaded = now;
+    }
+
+    /// Where the torrent is saved: its file, or its folder.
+    fn torrent_root(&self) -> PathBuf {
+        let job = &self.rec.job;
+        job.file_path
+            .as_ref()
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(&job.save_dir).join(&job.file_name))
+    }
+
+    fn torrent_job(&self) -> Option<TorrentJob> {
+        Some(TorrentJob {
+            id: self.rec.job.id,
+            meta: (**self.torrent.as_ref()?).clone(),
+            root: self.torrent_root(),
+            downloaded: self.rec.job.downloaded,
+            speed_limit: self.rec.job.speed_limit,
+        })
+    }
+}
+
 struct Actor {
+    torrents: Arc<Torrents>,
+    metered: bool,
     store: Arc<Store>,
     settings: Settings,
     config: ManagerConfig,
@@ -326,6 +436,14 @@ impl Actor {
         let settings = settings.normalized();
         let env = Env::new(engine::client(), Arc::new(RateLimiter::new(settings.speed_limit)));
 
+        let torrents = Torrents::new(
+            config.torrents_dir.clone(),
+            env.client.clone(),
+            env.global_limit.clone(),
+            config.torrents_local,
+        );
+        let metered = config.metered;
+
         let mut jobs = BTreeMap::new();
         let loaded = store.load_jobs();
         if let Err(e) = &loaded {
@@ -338,21 +456,18 @@ impl Actor {
             }
             rec.job.speed = 0;
             rec.job.connections = 0;
-            jobs.insert(
-                rec.job.id,
-                Entry {
-                    rec,
-                    run: None,
-                    last_bytes: 0,
-                    last_at: Instant::now(),
-                    removing: None,
-                    pending_edit: None,
-                },
-            );
+            rec.job.sharing = false;
+            rec.job.upload_speed = 0;
+            let meta =
+                rec.job.info_hash.as_deref().and_then(|h| torrents.load(h, &rec.skipped_files)).map(Arc::new);
+            jobs.insert(rec.job.id, Entry::new(rec, meta));
         }
+        torrents.clean(&jobs.values().filter_map(|e| e.rec.job.info_hash.clone()).collect());
         // Never reuse an id that is in the database, even if its row failed to load.
         let next_id = store.max_job_id().unwrap_or(0).max(jobs.keys().next_back().copied().unwrap_or(0)) + 1;
-        Self {
+        let actor = Self {
+            torrents,
+            metered,
             store,
             settings,
             config,
@@ -367,7 +482,9 @@ impl Actor {
             last_active: 0,
             ticks: 0,
             shutdown: None,
-        }
+        };
+        actor.torrent_settings();
+        actor
     }
 
     async fn run(mut self, mut rx: mpsc::UnboundedReceiver<Msg>) {
@@ -392,13 +509,14 @@ impl Actor {
     fn handle(&mut self, msg: Msg) {
         match msg {
             Msg::Command(cmd, reply) => {
-                let value = self.command(cmd);
+                let value = self.command(*cmd);
                 let _ = reply.send(value);
             }
             Msg::Browser(items, reply) => {
                 let _ = reply.send(self.browser(items));
             }
             Msg::Finished { id, run_id, outcome } => self.finished(id, run_id, outcome),
+            Msg::Shared { id, result } => self.shared(id, result),
             Msg::Shutdown(reply) => {
                 for e in self.jobs.values_mut() {
                     if let Some(run) = &mut e.run {
@@ -419,6 +537,9 @@ impl Actor {
         }
         // Save what the stragglers have, then let the app exit.
         for (id, e) in &self.jobs {
+            if e.share_state == ShareState::On {
+                self.save(*id);
+            }
             if let Some(run) = &e.run
                 && e.rec.job.kind == JobKind::Http
             {
@@ -476,6 +597,7 @@ impl Actor {
             Command::SetSettings { settings } => {
                 self.settings = settings.normalized();
                 self.env.global_limit.set_rate(self.settings.speed_limit);
+                self.torrent_settings();
                 let text = serde_json::to_string(&self.settings).expect("settings serialize");
                 if let Err(e) = self.store.set(SETTINGS_KEY, &text) {
                     return json!({ "ok": false, "error": e.to_string() });
@@ -487,6 +609,24 @@ impl Actor {
                 Ok(id) => json!({ "ok": true, "id": id }),
                 Err(e) => json!({ "ok": false, "error": e }),
             },
+            Command::TorrentInfo { .. } => {
+                json!({ "ok": false, "error": "torrentInfo is handled outside the queue" })
+            }
+            Command::SetSharing { id, on } => self.set_sharing(id, on),
+            Command::StopSharingAll => {
+                let shared: Vec<u64> =
+                    self.jobs.iter().filter(|(_, e)| e.rec.job.share).map(|(id, _)| *id).collect();
+                for id in shared {
+                    self.set_sharing(id, false);
+                }
+                json!({ "ok": true })
+            }
+            Command::SetMetered { metered } => {
+                self.metered = metered;
+                self.torrent_settings();
+                self.follow_sharing();
+                json!({ "ok": true })
+            }
             Command::Probe { .. } => json!({ "ok": false, "error": "probe is handled outside the queue" }),
             Command::Pause { id } => self.pause(id),
             Command::Resume { id } => self.resume(id),
@@ -527,7 +667,9 @@ impl Actor {
                     .map(|(id, _)| *id)
                     .collect();
                 for id in done {
-                    self.jobs.remove(&id);
+                    if let Some(e) = self.jobs.remove(&id) {
+                        self.delete_files(e, false);
+                    }
                     let _ = self.store.delete_job(id);
                     self.emit(Event::JobRemoved { id });
                 }
@@ -577,6 +719,14 @@ impl Actor {
                 if let Some(run) = &e.run {
                     run.transfer.job_limit.set_rate(limit);
                 }
+                // A torrent takes its limit when it starts, so it starts again.
+                if e.rec.job.kind == JobKind::Torrent
+                    && let Some(run) = &mut e.run
+                    && !run.cancel.is_cancelled()
+                {
+                    run.requeue = true;
+                    run.cancel.cancel();
+                }
                 self.save(id);
                 self.emit_job(id);
                 json!({ "ok": true })
@@ -585,6 +735,9 @@ impl Actor {
     }
 
     fn add(&mut self, spec: AddSpec, from_browser: bool) -> Result<u64, String> {
+        if let Some(hash) = spec.info_hash.clone() {
+            return self.add_torrent(spec, &hash);
+        }
         let url = spec.url.trim().to_string();
         let parsed = reqwest::Url::parse(&url).map_err(|_| format!("Not a valid address: {url}"))?;
         if !matches!(parsed.scheme(), "http" | "https") {
@@ -602,7 +755,7 @@ impl Actor {
                 let dir = if self.settings.category_folders { base.join(folder) } else { base };
                 (spec.title.as_deref().map(clean_title).unwrap_or_else(|| "Video".into()), dir)
             }
-            JobKind::Http => {
+            JobKind::Http | JobKind::Torrent => {
                 let name = spec
                     .file_name
                     .as_deref()
@@ -643,22 +796,219 @@ impl Actor {
             mime: spec.mime,
             ..Default::default()
         };
-        let rec = JobRecord { job, request };
+        self.insert(JobRecord { job, request, ..Default::default() }, None)
+    }
+
+    /// Puts a new download in the list and starts it if there is room.
+    fn insert(&mut self, rec: JobRecord, torrent: Option<TorrentMeta>) -> Result<u64, String> {
+        let id = rec.job.id;
         self.store.save_job(&rec).map_err(|e| format!("Cannot save the download: {e}"))?;
         self.emit(Event::JobAdded { job: rec.job.clone() });
-        self.jobs.insert(
-            id,
-            Entry {
-                rec,
-                run: None,
-                last_bytes: 0,
-                last_at: Instant::now(),
-                removing: None,
-                pending_edit: None,
-            },
-        );
+        self.jobs.insert(id, Entry::new(rec, torrent.map(Arc::new)));
         self.schedule();
         Ok(id)
+    }
+
+    fn add_torrent(&mut self, spec: AddSpec, hash: &str) -> Result<u64, String> {
+        if self.jobs.values().any(|e| e.rec.job.info_hash.as_deref() == Some(hash)) {
+            return Err("This torrent is already in the list".into());
+        }
+        let Some(meta) = self.torrents.load(hash, &spec.skipped_files) else {
+            return Err("The torrent could not be read. Add it again.".into());
+        };
+        let count = meta.files.iter().filter(|f| f.selected).count();
+        if count == 0 {
+            return Err("Choose at least one file".into());
+        }
+        let name = spec.file_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map(naming::sanitize);
+        let id = self.next_id;
+        self.next_id += 1;
+        let job = Job {
+            id,
+            kind: JobKind::Torrent,
+            url: spec.url.trim().to_string(),
+            page_url: spec.referrer,
+            custom_name: name.is_some(),
+            file_name: name.unwrap_or_else(|| meta.name.clone()),
+            custom_dir: spec.save_dir.is_some(),
+            save_dir: spec
+                .save_dir
+                .map(PathBuf::from)
+                .unwrap_or_else(|| self.download_dir())
+                .to_string_lossy()
+                .into_owned(),
+            total_size: Some(meta.size()),
+            state: if spec.start.unwrap_or(true) { JobState::Queued } else { JobState::Paused },
+            resumable: true,
+            created_at: now_ms(),
+            position: self.jobs.values().map(|e| e.rec.job.position).max().unwrap_or(0) + 1,
+            info_hash: Some(meta.info_hash.clone()),
+            file_count: count as u32,
+            is_folder: meta.folder,
+            ..Default::default()
+        };
+        let rec = JobRecord { job, skipped_files: spec.skipped_files, ..Default::default() };
+        self.insert(rec, Some(meta))
+    }
+
+    // ----- sharing -----
+
+    fn torrent_settings(&self) {
+        // Downloading has to send something back; on a metered connection, as little as possible.
+        let upload = if self.metered { 1 } else { self.settings.upload_limit };
+        self.torrents.set_rates(self.settings.speed_limit, upload);
+        self.torrents.set_open_port(self.settings.torrent_open_port);
+    }
+
+    fn set_sharing(&mut self, id: u64, on: bool) -> Value {
+        let Some(e) = self.jobs.get_mut(&id).filter(|e| e.rec.job.kind == JobKind::Torrent) else {
+            return json!({ "ok": false, "error": "No such torrent" });
+        };
+        if on && e.rec.job.state != JobState::Completed {
+            return json!({ "ok": false, "error": "The torrent has not finished yet" });
+        }
+        e.rec.job.share = on;
+        e.rec.job.error = None;
+        self.save(id);
+        self.emit_job(id);
+        self.follow_sharing();
+        json!({ "ok": true })
+    }
+
+    /// Starts and stops sharing until it is as the user, and the connection, want it.
+    fn follow_sharing(&mut self) {
+        if self.shutdown.is_some() {
+            return;
+        }
+        let mut changed = Vec::new();
+        for (id, e) in self.jobs.iter_mut() {
+            let id = *id;
+            if e.rec.job.kind != JobKind::Torrent || e.run.is_some() || e.rec.job.state != JobState::Completed
+            {
+                continue;
+            }
+            let want = e.rec.job.share && !self.metered && e.removing.is_none();
+            let (torrents, tx) = (self.torrents.clone(), self.tx.clone());
+            match e.share_state {
+                ShareState::Off if want => {
+                    let Some(job) = e.torrent_job() else {
+                        e.rec.job.share = false;
+                        e.rec.job.error =
+                            Some("The saved torrent file is missing, so it cannot be shared".into());
+                        changed.push(id);
+                        continue;
+                    };
+                    e.share_state = ShareState::Changing;
+                    e.last_uploaded = 0;
+                    tokio::spawn(async move {
+                        let result = torrents.share(job).await.map(|()| true);
+                        let _ = tx.send(Msg::Shared { id, result });
+                    });
+                }
+                ShareState::On if !want => {
+                    e.share_state = ShareState::Changing;
+                    e.rec.job.sharing = false;
+                    e.rec.job.upload_speed = 0;
+                    e.rec.job.connections = 0;
+                    changed.push(id);
+                    tokio::spawn(async move {
+                        torrents.stop(id).await;
+                        let _ = tx.send(Msg::Shared { id, result: Ok(false) });
+                    });
+                }
+                _ => {}
+            }
+        }
+        for id in changed {
+            self.save(id);
+            self.emit_job(id);
+        }
+    }
+
+    fn shared(&mut self, id: u64, result: Result<bool, String>) {
+        let Some(e) = self.jobs.get_mut(&id) else { return };
+        match result {
+            Ok(on) => {
+                e.share_state = if on { ShareState::On } else { ShareState::Off };
+                e.rec.job.sharing = on;
+            }
+            Err(error) => {
+                e.share_state = ShareState::Off;
+                e.rec.job.sharing = false;
+                // Turned off meanwhile: nothing to report.
+                if std::mem::take(&mut e.rec.job.share) {
+                    e.rec.job.error = Some(error);
+                }
+            }
+        }
+        self.save(id);
+        self.emit_job(id);
+        self.follow_sharing();
+    }
+
+    /// Once a second: numbers for the list, and a look whether the files are still there.
+    fn tick_sharing(&mut self) {
+        self.torrents.tick();
+        let look = self.ticks.is_multiple_of(20);
+        let save = self.ticks.is_multiple_of(240);
+        let mut changed = Vec::new();
+        for (id, e) in
+            self.jobs.iter_mut().filter(|(_, e)| e.share_state == ShareState::On && e.run.is_none())
+        {
+            let root = e.torrent_root();
+            // A torrent can hold thousands of files; a look at its folder has to do for those.
+            let here = !look
+                || match &e.torrent {
+                    Some(t) if t.files.len() <= 50 => t.is_complete_at(&root),
+                    _ => root.exists(),
+                };
+            let now = self.torrents.sharing(*id);
+            if !here || now.is_none() {
+                e.rec.job.share = false;
+                e.rec.job.error = Some(if here {
+                    "Sharing stopped because of a problem with the torrent".into()
+                } else {
+                    "The file was moved or deleted, so sharing stopped".into()
+                });
+                changed.push(*id);
+                continue;
+            }
+            let now = now.unwrap_or_default();
+            let before = (e.rec.job.uploaded, e.rec.job.upload_speed, e.rec.job.connections);
+            e.count_uploaded(now.uploaded);
+            e.rec.job.upload_speed = now.upload_speed;
+            e.rec.job.connections = now.peers;
+            if before != (e.rec.job.uploaded, now.upload_speed, now.peers) {
+                changed.push(*id);
+            }
+        }
+        for id in changed {
+            if save {
+                self.save(id);
+            }
+            self.emit_job(id);
+        }
+        self.follow_sharing();
+    }
+
+    /// Deletes what a removed download leaves behind, and the finished file when asked.
+    fn delete_files(&self, e: Entry, delete_file: bool) {
+        let Some(hash) = e.rec.job.info_hash.clone() else {
+            delete_files(&e.rec, delete_file);
+            return;
+        };
+        let started = e.rec.request.name_decided;
+        let partial = e.rec.job.state != JobState::Completed && !e.rec.had_files;
+        let (id, root, meta, torrents) = (e.rec.job.id, e.torrent_root(), e.torrent, self.torrents.clone());
+        tokio::spawn(async move {
+            torrents.forget(id, &hash).await;
+            if started
+                && (partial || delete_file)
+                && let Some(meta) = meta
+            {
+                let _ = tokio::task::spawn_blocking(move || meta.delete_at(&root)).await;
+            }
+        });
     }
 
     fn browser(&mut self, items: Vec<DownloadRequest>) -> Result<(), String> {
@@ -688,6 +1038,16 @@ impl Actor {
             self.schedule();
             return Ok(());
         }
+        // A torrent file is only the start of the download, so the app asks about what it holds.
+        if let [item] = items.as_slice()
+            && torrent::is_torrent(&item.url, &item.filename, item.mime.as_deref())
+        {
+            let AddSpec { url, file_name, referrer, cookies, user_agent, .. } = AddSpec::from(item.clone());
+            let request = RequestContext { referrer, cookies, user_agent, ..Default::default() };
+            let offer = self.torrents.offer(url.clone(), request);
+            self.emit(Event::TorrentOffered { offer, url, name: file_name.unwrap_or_default() });
+            return Ok(());
+        }
         // One download at a time gets the new-download window; "Download all links" does not.
         let confirm = self.settings.confirm_browser_downloads && items.len() == 1;
         let mut first_error = None;
@@ -710,7 +1070,10 @@ impl Actor {
         if e.rec.job.state == JobState::Completed {
             // Small files often finish before the new-download window is answered: the finished
             // file moves to the chosen name and folder.
-            let result = move_finished(&mut e.rec, file_name, save_dir);
+            let result = self.torrents.relocate(id, || {
+                move_finished(&mut e.rec, file_name, save_dir)?;
+                Ok(e.torrent_root())
+            });
             self.save(id);
             self.emit_job(id);
             return match result {
@@ -748,6 +1111,24 @@ impl Actor {
         if e.run.is_some() {
             return json!({ "ok": false, "error": "The download is still running" });
         }
+        if e.rec.job.kind == JobKind::Torrent {
+            // The files are checked where they are, and what is missing or damaged is fetched again.
+            if e.share_state != ShareState::Off {
+                return json!({ "ok": false, "error": "Stop sharing this torrent first" });
+            }
+            if let Some(path) = e.rec.job.file_path.take().map(PathBuf::from)
+                && let (Some(dir), Some(name)) = (path.parent(), path.file_name())
+            {
+                e.rec.job.save_dir = dir.to_string_lossy().into_owned();
+                e.rec.job.file_name = name.to_string_lossy().into_owned();
+            }
+            self.torrents.recheck(e.rec.job.info_hash.as_deref().unwrap_or_default());
+            e.rec.job.finished_at = None;
+            e.rec.job.downloaded = 0;
+            e.rec.job.share = false;
+            e.rec.had_files = true;
+            return self.resume_from_start(id);
+        }
         // A partial file from a failed attempt is of no use to a fresh start.
         if e.rec.job.state != JobState::Completed {
             delete_files(&e.rec, false);
@@ -776,6 +1157,13 @@ impl Actor {
         self.emit_job(id);
         self.schedule();
         json!({ "ok": true })
+    }
+
+    fn resume_from_start(&mut self, id: u64) -> Value {
+        if let Some(e) = self.jobs.get_mut(&id) {
+            e.rec.job.state = JobState::Paused;
+        }
+        self.resume(id)
     }
 
     fn pause(&mut self, id: u64) -> Value {
@@ -827,9 +1215,8 @@ impl Actor {
             self.emit(Event::JobRemoved { id });
             return json!({ "ok": true });
         }
-        let rec = self.jobs.remove(&id).map(|e| e.rec);
-        if let Some(rec) = rec {
-            delete_files(&rec, delete_file);
+        if let Some(e) = self.jobs.remove(&id) {
+            self.delete_files(e, delete_file);
         }
         let _ = self.store.delete_job(id);
         self.emit(Event::JobRemoved { id });
@@ -892,6 +1279,22 @@ impl Actor {
         self.next_run += 1;
 
         let Some(e) = self.jobs.get_mut(&id) else { return };
+        if let Some(meta) = e.torrent.clone()
+            && !e.rec.request.name_decided
+        {
+            let job = &mut e.rec.job;
+            let mut dir = PathBuf::from(&job.save_dir);
+            if category_folders && !job.custom_dir {
+                dir = dir.join(naming::category(meta.main_file()));
+            }
+            let root = torrent::place(&meta, &dir, &job.file_name);
+            e.rec.had_files = meta.is_complete_at(&root);
+            job.file_name = root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            job.save_dir = dir.to_string_lossy().into_owned();
+            e.rec.request.name_decided = true;
+        }
+        let torrent_job = e.torrent_job();
+        e.last_uploaded = 0;
         let job = &mut e.rec.job;
         job.state = JobState::Connecting;
         job.error = None;
@@ -919,6 +1322,19 @@ impl Actor {
                 let (t, c) = (transfer.clone(), cancel.clone());
                 tokio::spawn(async move {
                     let outcome = engine::run(http, env, t, c).await;
+                    let _ = tx.send(Msg::Finished { id, run_id, outcome });
+                });
+            }
+            JobKind::Torrent => {
+                let (t, c, torrents) = (transfer.clone(), cancel.clone(), self.torrents.clone());
+                tokio::spawn(async move {
+                    let outcome = match torrent_job {
+                        Some(job) => torrents.run(job, t, c).await,
+                        None => Outcome::Failed {
+                            error: "The saved torrent file is missing. Add the torrent again.".into(),
+                            link_expired: false,
+                        },
+                    };
                     let _ = tx.send(Msg::Finished { id, run_id, outcome });
                 });
             }
@@ -982,6 +1398,7 @@ impl Actor {
                 e.rec.request = s.request;
             }
             let downloaded = t.downloaded();
+            let uploaded = t.uploaded.load(Ordering::Relaxed);
             if job.kind == JobKind::Video {
                 // yt-dlp knows one stream at a time; keep the menu's size until it says more.
                 let total = t.external_total.load(Ordering::Relaxed);
@@ -1000,6 +1417,11 @@ impl Actor {
                 e.last_bytes = downloaded;
                 e.last_at = now;
             }
+            if job.kind == JobKind::Torrent {
+                // Pieces are counted when complete, which would make the speed jump.
+                job.speed = t.rate.load(Ordering::Relaxed);
+                job.upload_speed = t.upload_rate.load(Ordering::Relaxed);
+            }
             job.downloaded = downloaded;
             job.connections = t.active.load(Ordering::Relaxed);
             if !run.cancel.is_cancelled() {
@@ -1014,6 +1436,7 @@ impl Actor {
             if persist && job.kind == JobKind::Http {
                 let _ = self.store.save_segments(*id, &t.rows());
             }
+            e.count_uploaded(uploaded);
             updated.push(*id);
         }
         for id in updated {
@@ -1021,6 +1444,9 @@ impl Actor {
                 self.save(id);
             }
             self.emit_job(id);
+        }
+        if persist {
+            self.tick_sharing();
         }
         self.schedule();
     }
@@ -1041,10 +1467,12 @@ impl Actor {
         e.rec.job.downloaded = run.transfer.downloaded();
         e.rec.job.speed = 0;
         e.rec.job.connections = 0;
+        e.rec.job.upload_speed = 0;
+        e.count_uploaded(run.transfer.uploaded.load(Ordering::Relaxed));
 
         if let Some(delete_file) = e.removing {
-            let rec = self.jobs.remove(&id).expect("present").rec;
-            delete_files(&rec, delete_file);
+            let e = self.jobs.remove(&id).expect("present");
+            self.delete_files(e, delete_file);
             let _ = self.store.delete_job(id);
             self.schedule();
             self.check_queue_finished();
@@ -1054,7 +1482,10 @@ impl Actor {
         let rows = run.transfer.rows();
         match outcome {
             Outcome::Completed { path } => {
-                let size = std::fs::metadata(&path).map(|m| m.len()).ok();
+                let size = match &e.torrent {
+                    Some(torrent) => Some(torrent.size()),
+                    None => std::fs::metadata(&path).map(|m| m.len()).ok(),
+                };
                 let job = &mut e.rec.job;
                 job.state = JobState::Completed;
                 job.file_name =
@@ -1083,10 +1514,19 @@ impl Actor {
                 }
                 let _ = self.store.save_segments(id, &[]);
                 if let Some((file_name, save_dir)) = e.pending_edit.take()
-                    && let Err(error) = move_finished(&mut e.rec, file_name, save_dir)
+                    && let Err(error) = self.torrents.relocate(id, || {
+                        move_finished(&mut e.rec, file_name, save_dir)?;
+                        Ok(e.torrent_root())
+                    })
                 {
                     // The file is complete where it is; say why it did not move.
                     e.rec.job.error = Some(error);
+                }
+                if e.rec.job.kind == JobKind::Torrent {
+                    // It is still connected; `follow_sharing` lets go of it when it should not be.
+                    e.share_state = ShareState::On;
+                    e.rec.job.share = self.settings.share_torrents;
+                    e.rec.job.sharing = e.rec.job.share && !self.metered;
                 }
             }
             Outcome::Cancelled => {
@@ -1115,6 +1555,7 @@ impl Actor {
         }
         self.save(id);
         self.emit_job(id);
+        self.follow_sharing();
         self.schedule();
         self.check_queue_finished();
     }
@@ -1181,6 +1622,19 @@ fn apply_edit(
                 .map_err(|e| format!("Cannot move the download to {}: {e}", to.display()))?;
         }
         job.file_name = final_path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(new_name);
+    } else if rec.request.name_decided && job.kind == JobKind::Torrent {
+        let from = PathBuf::from(&job.save_dir).join(&job.file_name);
+        let to_dir = PathBuf::from(&new_dir);
+        if to_dir.join(&new_name) == from {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&to_dir).map_err(|e| format!("Cannot create folder {new_dir}: {e}"))?;
+        let to = naming::unique_path(&to_dir, &new_name);
+        if from.exists() {
+            move_file(&from, &to)
+                .map_err(|e| format!("Cannot move the download to {}: {e}", to.display()))?;
+        }
+        job.file_name = to.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or(new_name);
     } else {
         job.file_name = new_name;
     }
@@ -1224,11 +1678,31 @@ fn move_finished(
 
 /// Renames, or copies and deletes when the folder is on another drive.
 fn move_file(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    if std::fs::rename(from, to).is_ok() {
-        return Ok(());
+    let Err(e) = std::fs::rename(from, to) else { return Ok(()) };
+    if !from.is_dir() {
+        std::fs::copy(from, to)?;
+        return std::fs::remove_file(from);
     }
-    std::fs::copy(from, to)?;
-    std::fs::remove_file(from)
+    // A folder that something still uses must stay whole; copying is for another drive only.
+    if e.kind() != std::io::ErrorKind::CrossesDevices {
+        return Err(e);
+    }
+    copy_folder(from, to)?;
+    std::fs::remove_dir_all(from)
+}
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let target = to.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_folder(&entry.path(), &target)?;
+        } else {
+            std::fs::copy(entry.path(), target)?;
+        }
+    }
+    Ok(())
 }
 
 /// Removes the `.part` file, and the finished file when asked.

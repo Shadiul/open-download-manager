@@ -23,6 +23,12 @@ pub struct Settings {
     pub auto_update_tools: bool,
     /// Show the new-download window (name, size, folder) before a browser download starts.
     pub confirm_browser_downloads: bool,
+    /// Keep sharing a torrent once it has finished.
+    pub share_torrents: bool,
+    /// Bytes per second sent to others across all torrents; 0 means no limit.
+    pub upload_limit: u64,
+    /// Ask the router to let other people connect to this computer (UPnP).
+    pub torrent_open_port: bool,
 }
 
 impl Default for Settings {
@@ -37,6 +43,9 @@ impl Default for Settings {
             when_done: WhenDone::Nothing,
             auto_update_tools: true,
             confirm_browser_downloads: true,
+            share_torrents: true,
+            upload_limit: 500 * 1024,
+            torrent_open_port: false,
         }
     }
 }

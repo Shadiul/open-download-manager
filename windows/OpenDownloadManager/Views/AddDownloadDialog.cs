@@ -15,7 +15,7 @@ public sealed class AddDownloadDialog : ContentDialog
 {
     private readonly CoreClient _core;
     private readonly IntPtr _hwnd;
-    private readonly TextBox _url = new() { Header = "Address", PlaceholderText = "https://…" };
+    private readonly TextBox _url = new() { Header = "Address", PlaceholderText = "https://…  or  magnet:?…" };
     private readonly TextBox _name = new() { Header = "File name (optional)" };
     private readonly TextBox _folder = new() { Header = "Save to", PlaceholderText = "Default download folder" };
     private readonly ComboBox _quality = new() { Header = "Quality", HorizontalAlignment = HorizontalAlignment.Stretch, Visibility = Visibility.Collapsed };
@@ -24,6 +24,7 @@ public sealed class AddDownloadDialog : ContentDialog
     private readonly ProgressRing _busy = new() { IsActive = false, Width = 20, Height = 20 };
     private readonly TextBlock _note = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.8 };
     private readonly CheckBox _startNow = new() { Content = "Start now", IsChecked = true };
+    private readonly Grid _folderRow = new() { ColumnSpacing = 8 };
     private List<JsonObject> _formats = [];
     private string? _title;
 
@@ -41,12 +42,11 @@ public sealed class AddDownloadDialog : ContentDialog
 
         var browse = new Button { Content = "Browse…", VerticalAlignment = VerticalAlignment.Bottom };
         browse.Click += async (_, _) => await PickFolder();
-        var folderRow = new Grid { ColumnSpacing = 8 };
-        folderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        folderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        folderRow.Children.Add(_folder);
+        _folderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _folderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _folderRow.Children.Add(_folder);
         Grid.SetColumn(browse, 1);
-        folderRow.Children.Add(browse);
+        _folderRow.Children.Add(browse);
 
         _findRow.Children.Add(_find);
         _findRow.Children.Add(_busy);
@@ -55,7 +55,7 @@ public sealed class AddDownloadDialog : ContentDialog
         {
             Spacing = 12,
             MinWidth = 460,
-            Children = { _url, _findRow, _quality, _note, _name, folderRow, _startNow },
+            Children = { _url, _findRow, _quality, _note, _name, _folderRow, _startNow },
         };
 
         _url.Text = url ?? "";
@@ -66,18 +66,24 @@ public sealed class AddDownloadDialog : ContentDialog
         if (probe && IsVideo) Loaded += async (_, _) => await Probe();
     }
 
+    private bool IsTorrent => Torrents.IsLink(_url.Text);
+
     private bool IsVideo => VideoSites.IsVideoPage(_url.Text);
 
     private void UpdateKind()
     {
         _findRow.Visibility = IsVideo ? Visibility.Visible : Visibility.Collapsed;
-        _name.Visibility = IsVideo ? Visibility.Collapsed : Visibility.Visible;
+        _name.Visibility = IsVideo || IsTorrent ? Visibility.Collapsed : Visibility.Visible;
+        // A torrent's files and folder are chosen in its own window.
+        _folderRow.Visibility = _startNow.Visibility = IsTorrent ? Visibility.Collapsed : Visibility.Visible;
+        PrimaryButtonText = IsTorrent ? "Next" : "Download";
         if (!IsVideo)
         {
             _quality.Visibility = Visibility.Collapsed;
             _formats = [];
         }
-        SetNote(IsVideo && _formats.Count == 0 ? "This looks like a video page. Find qualities to choose one, or download the best quality." : "");
+        SetNote(IsVideo && _formats.Count == 0 ? "This looks like a video page. Find qualities to choose one, or download the best quality."
+            : IsTorrent ? "This is a torrent. Next, choose its files and folder." : "");
     }
 
     private void SetNote(string? text)
@@ -124,10 +130,15 @@ public sealed class AddDownloadDialog : ContentDialog
     private async void OnPrimary(ContentDialog sender, ContentDialogButtonClickEventArgs args)
     {
         var url = _url.Text.Trim();
+        if (IsTorrent)
+        {
+            App.Current?.ShowNewTorrent(url);
+            return;
+        }
         if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || (uri.Scheme != "http" && uri.Scheme != "https"))
         {
             args.Cancel = true;
-            SetNote("Enter an http or https address.");
+            SetNote("Enter an http or https address, or a magnet link.");
             return;
         }
         var deferral = args.GetDeferral();

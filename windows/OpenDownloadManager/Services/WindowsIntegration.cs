@@ -82,6 +82,99 @@ public static class StartupRegistration
     }
 }
 
+/// <summary>
+/// Offers the app for .torrent files and magnet links (current user). Windows then lists it among
+/// the apps that can open them; which one does is the user's choice, so another torrent app keeps
+/// its place.
+/// </summary>
+public static class TorrentRegistration
+{
+    private const string AppKey = @"Software\OpenDownloadManager";
+    private const string RegisteredName = "OpenDownloadManager";
+    private const string FileType = "OpenDownloadManager.Torrent", LinkType = "OpenDownloadManager.Magnet";
+
+    /// <summary>Safe to call on every start.</summary>
+    public static void Register()
+    {
+        // A test copy (ODM_PROFILE) shares the names with the installed app: leave them alone.
+        if (AppPaths.Profile is not null) return;
+        var command = $"\"{AppPaths.AppExe}\" \"%1\"";
+        using (var now = Registry.CurrentUser.OpenSubKey($@"Software\Classes\{LinkType}\shell\open\command"))
+            if (now?.GetValue(null) as string == command) return;
+
+        static void Set(string key, string? name, string value)
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(key);
+            k.SetValue(name, value);
+        }
+        foreach (var (type, title) in new[] { (FileType, "Torrent"), (LinkType, "URL:Magnet link") })
+        {
+            Set($@"Software\Classes\{type}", null, title);
+            Set($@"Software\Classes\{type}\DefaultIcon", null, $"\"{AppPaths.AppExe}\",0");
+            Set($@"Software\Classes\{type}\shell\open\command", null, command);
+        }
+        Set($@"Software\Classes\{LinkType}", "URL Protocol", "");
+        Set(@"Software\Classes\.torrent\OpenWithProgids", FileType, "");
+        Set($@"{AppKey}\Capabilities", "ApplicationName", AppPaths.AppName);
+        Set($@"{AppKey}\Capabilities", "ApplicationDescription", "Downloads files, videos and torrents.");
+        Set($@"{AppKey}\Capabilities\FileAssociations", ".torrent", FileType);
+        Set($@"{AppKey}\Capabilities\URLAssociations", "magnet", LinkType);
+        Set(@"Software\RegisteredApplications", RegisteredName, $@"{AppKey}\Capabilities");
+        SHChangeNotify(0x08000000 /* SHCNE_ASSOCCHANGED */, 0, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    /// <summary>Windows Settings, on the page where this app can be chosen for them.</summary>
+    public static void OpenWindowsSettings() => Shell.Open($"ms-settings:defaultapps?registeredAppUser={RegisteredName}");
+
+    /// <summary>The magnet link or .torrent file a launch was given, or null.</summary>
+    public static string? In(string commandLine)
+    {
+        if (commandLine.Length == 0) return null;
+        var list = CommandLineToArgvW(commandLine, out var count);
+        if (list == IntPtr.Zero) return null;
+        try
+        {
+            return Enumerable.Range(0, count)
+                .Select(i => Marshal.PtrToStringUni(Marshal.ReadIntPtr(list, i * IntPtr.Size)) ?? "")
+                .FirstOrDefault(a => Models.Torrents.IsMagnet(a)
+                    || Path.IsPathFullyQualified(a) && a.EndsWith(".torrent", StringComparison.OrdinalIgnoreCase));
+        }
+        finally { LocalFree(list); }
+    }
+
+    [DllImport("shell32.dll")] private static extern void SHChangeNotify(int id, uint flags, IntPtr a, IntPtr b);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr CommandLineToArgvW(string line, out int count);
+    [DllImport("kernel32.dll")] private static extern IntPtr LocalFree(IntPtr p);
+}
+
+/// <summary>Whether the internet connection is metered; torrents are not shared on one.</summary>
+public static class Network
+{
+    public static bool IsMetered { get; private set; } = Look();
+
+    /// <summary>Raised on a background thread.</summary>
+    public static event Action? MeteredChanged;
+
+    public static void Watch() => Windows.Networking.Connectivity.NetworkInformation.NetworkStatusChanged += _ =>
+    {
+        var now = Look();
+        if (now == IsMetered) return;
+        IsMetered = now;
+        MeteredChanged?.Invoke();
+    };
+
+    private static bool Look()
+    {
+        try
+        {
+            var cost = Windows.Networking.Connectivity.NetworkInformation.GetInternetConnectionProfile()?.GetConnectionCost();
+            return cost is not null && (cost.Roaming || cost.OverDataLimit
+                || cost.NetworkCostType is Windows.Networking.Connectivity.NetworkCostType.Fixed or Windows.Networking.Connectivity.NetworkCostType.Variable);
+        }
+        catch { return false; }
+    }
+}
+
 /// <summary>Keeps the computer awake while downloads run, and carries out sleep or shutdown.</summary>
 public static class Power
 {
@@ -151,6 +244,21 @@ public static class MarkOfTheWeb
         }
     }
 
+    /// <summary>
+    /// Marks a finished torrent: its file, or each file in its folder. There is no website to name
+    /// as the source, so only the mark itself is written.
+    /// </summary>
+    public static void ApplyToTorrent(string path)
+    {
+        try
+        {
+            if (!Directory.Exists(path)) WriteZoneIdentifier(path, "about:internet", null);
+            else foreach (var file in Directory.EnumerateFiles(path, "*", SearchOption.AllDirectories))
+                WriteZoneIdentifier(file, "about:internet", null);
+        }
+        catch (Exception e) { Log.Error("mark of the web", e); }
+    }
+
     private static void WriteZoneIdentifier(string path, string sourceUrl, string? referrer)
     {
         try
@@ -189,18 +297,33 @@ public static class MarkOfTheWeb
 
 public static class Shell
 {
-    public static void Open(string path)
+    /// <summary>
+    /// Opens a file or a link with its app. Null when that worked, else what went wrong; empty when
+    /// the user answered No to Windows' own question, which needs no message.
+    /// </summary>
+    public static string? Open(string path)
     {
-        try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
-        catch { /* no app for this file type: Windows shows nothing; nothing to do */ }
+        try
+        {
+            Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+            return null;
+        }
+        catch (System.ComponentModel.Win32Exception e) when (e.NativeErrorCode == 1223) { return ""; } // ERROR_CANCELLED
+        catch (Exception e) { return e.Message; }
     }
 
-    /// <summary>Opens Explorer with the file selected, or the folder if the file is gone.</summary>
-    public static void ShowInFolder(string? file, string folder)
+    /// <summary>Whether a finished download, a file or a torrent's folder, is still there.</summary>
+    public static bool Exists([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? path) =>
+        !string.IsNullOrEmpty(path) && (File.Exists(path) || Directory.Exists(path));
+
+    /// <summary>Opens Explorer with the file selected, or the folder if the file is gone. False when both are gone.</summary>
+    public static bool ShowInFolder(string? file, string folder)
     {
-        if (!string.IsNullOrEmpty(file) && File.Exists(file))
+        if (Exists(file))
             Process.Start("explorer.exe", $"/select,\"{file}\"");
         else if (Directory.Exists(folder))
             Process.Start("explorer.exe", $"\"{folder}\"");
+        else return false;
+        return true;
     }
 }

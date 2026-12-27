@@ -41,6 +41,8 @@ pub enum JobKind {
     Http,
     /// A video page, HLS or DASH stream, fetched by yt-dlp and merged by ffmpeg.
     Video,
+    /// Fetched from, and shared with, other people through BitTorrent.
+    Torrent,
 }
 
 /// What the UI shows for one download.
@@ -89,6 +91,17 @@ pub struct Job {
     pub custom_dir: bool,
     /// Downloading again: the earlier copy, replaced once the new one is complete.
     pub replaces: Option<String>,
+    /// For torrents: what identifies it, how many files were chosen, and whether it is a folder.
+    pub info_hash: Option<String>,
+    pub file_count: u32,
+    pub is_folder: bool,
+    /// Bytes sent to others in all, and per second right now.
+    pub uploaded: u64,
+    pub upload_speed: u64,
+    /// The user wants this finished torrent shared.
+    pub share: bool,
+    /// It is being shared right now; not while paused for a metered connection, for instance.
+    pub sharing: bool,
 }
 
 impl Default for Job {
@@ -121,6 +134,13 @@ impl Default for Job {
             custom_name: false,
             custom_dir: false,
             replaces: None,
+            info_hash: None,
+            file_count: 0,
+            is_folder: false,
+            uploaded: 0,
+            upload_speed: 0,
+            share: false,
+            sharing: false,
         }
     }
 }
@@ -161,6 +181,11 @@ impl RequestContext {
 pub struct JobRecord {
     pub job: Job,
     pub request: RequestContext,
+    /// For torrents: the files the user left out, by their place in the torrent.
+    pub skipped_files: Vec<usize>,
+    /// For torrents: the files were there, complete, before this download; it never deletes them
+    /// unless asked to.
+    pub had_files: bool,
 }
 
 #[cfg(test)]

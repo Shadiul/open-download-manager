@@ -32,11 +32,11 @@ public sealed class AppSettings
     public string ProgressStyle { get; set; } = "dots";
     /// <summary>Progress across the row: bar, underline or none.</summary>
     public string? RowProgress { get; set; }
-    /// <summary>The row's look: dots, solid, glass or stripes.</summary>
+    /// <summary>The row's look: dots, solid, glass (shown as Acrylic) or stripes.</summary>
     public string? RowLook { get; set; }
     /// <summary>Progress in the Progress column: ring, bar or text.</summary>
     public string? ColumnProgress { get; set; }
-    /// <summary>The column's look: dots, solid, glass or stripes.</summary>
+    /// <summary>The column's look: dots, solid, glass (shown as Acrylic) or stripes.</summary>
     public string? ColumnLook { get; set; }
     /// <summary>off, calm or lively: the band that sweeps along a downloading row.</summary>
     public string Animation { get; set; } = "calm";
@@ -61,6 +61,9 @@ public sealed class AppSettings
 
     /// <summary>The welcome window has been seen (it offers to add the extension to each browser).</summary>
     public bool WelcomeDone { get; set; }
+
+    /// <summary>The notice about sharing with other people was read, before the first torrent.</summary>
+    public bool TorrentNoticeSeen { get; set; }
 
     /// <summary>Folders picked in the new-download window, newest first (at most five).</summary>
     public List<string> RecentFolders { get; set; } = [];

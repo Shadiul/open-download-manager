@@ -134,7 +134,7 @@ public static class Appearance
     private static void ApplyBackdrop(Window window)
     {
         var solid = ViewSettings.Current.Backdrop == "solid";
-        window.SystemBackdrop = Backdrop();
+        window.SystemBackdrop = window is Views.TrayFlyout && !solid ? new Views.SteadyBackdrop(ViewSettings.Current.Backdrop) : Backdrop();
         if (window.Content is Panel panel)
         {
             if (solid) panel.Background = ThemeColors.Brush(() => ThemeColors.IsDark ? Color.FromArgb(255, 0x20, 0x20, 0x20) : Color.FromArgb(255, 0xF3, 0xF3, 0xF3), "solidBase");

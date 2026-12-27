@@ -21,14 +21,16 @@ using Windows.Graphics;
 namespace OpenDownloadManager.Views;
 
 /// <summary>
-/// The flyout a left-click on the tray icon opens, above the tray like Windows' own flyouts: the
-/// total speed and overall progress, the unfinished downloads (each row filled with its progress, as
-/// in the main window) with Pause or Resume, a field to paste a link, Pause all or Resume all, the
-/// "when downloads finish" action, and the way to the full window. With nothing to download it shows
-/// the files that finished last. It closes when it loses focus or on Esc.
+/// The flyout a left-click on the tray icon opens, above the tray like Windows' own flyouts: a field
+/// to paste a link, the total speed and overall progress, the unfinished downloads (each row filled
+/// with its progress, as in the main window) with Pause or Resume, Pause all or Resume all, the
+/// "when downloads finish" action, and the way to the full window. The files that finished last are
+/// listed below the downloads. It closes when it loses focus or on Esc.
 ///
-/// It only does work while it is open: a half-second tick reads the downloads, and the rows (with
-/// their fill animation) are taken down when it closes.
+/// To open at once it is kept ready while closed: laid out and drawn, but cloaked (Windows' word for
+/// a window that is there and not shown). A click refreshes it, waits for that frame and lifts the
+/// cloak. While closed it does no work: the half-second tick and the rows' fill animations are stopped,
+/// and only the rows that fit without scrolling are kept.
 /// </summary>
 public sealed class TrayFlyout : Window
 {
@@ -39,6 +41,9 @@ public sealed class TrayFlyout : Window
     private readonly CoreClient _core;
     private readonly Grid _root;
     private readonly StackPanel _head, _empty;
+    private readonly Border _recentBand;
+    private readonly Border _sharingBand;
+    private readonly TextBlock _sharingText;
     private readonly TextBlock _speed, _speedUnit, _summary;
     private readonly Grid _total;
     private readonly DownloadItem _totals = new(0);
@@ -52,13 +57,23 @@ public sealed class TrayFlyout : Window
     private readonly TextBlock _pauseResumeText;
     private readonly FontIcon _pauseResumeIcon;
     private readonly DropDownButton _whenDone;
+    private readonly ContentControl _noFocus;
     private readonly TextBlock _whenDoneText;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly Dictionary<ulong, Row> _rows = [];
+    private readonly List<Row> _finished = [];
     private List<ulong> _order = [];
+    /// <summary>The rows that show without scrolling. The rest of a long list follows once the flyout is on screen.</summary>
+    private const int FirstRows = 6;
+    private int _most = FirstRows;
+    private bool _ready;
+    private int _opening;
+    private DispatcherTimer? _idle;
     private RectInt32 _anchor;
-    private long _closedAt;
-    private bool _byKeyboard;
+    private long _closedAt, _openedAt;
+    /// <summary>Whether this opening has already asked for the focus a second time, and what kept it if that failed too.</summary>
+    private bool _askedAgain;
+    private IntPtr? _inFront;
 
     public bool IsOpen { get; private set; }
 
@@ -70,20 +85,36 @@ public sealed class TrayFlyout : Window
         _core = core;
         Title = AppPaths.AppName;
 
-        // ----- header: total speed, a summary line, and the overall progress as a dotted strip -----
-        _speed = new TextBlock { FontSize = 28, FontWeight = FontWeights.SemiBold, FontFamily = new FontFamily("Segoe UI Variable Display"), Style = ThemedStyles.Text() };
+        // ----- header: total speed with Pause or Resume all, a summary line, and the overall progress as a dotted strip -----
+        _speed = new TextBlock { FontSize = 28, FontWeight = FontWeights.SemiBold, Style = ThemedStyles.Text() };
         _speedUnit = new TextBlock { FontSize = 14, Margin = new Thickness(4, 0, 0, 4), VerticalAlignment = VerticalAlignment.Bottom, Style = ThemedStyles.Text(secondary: true) };
         _summary = new TextBlock { FontSize = 12, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap, Style = ThemedStyles.Text(secondary: true) };
         _total = FillGrid(6, 2);
         _total.Margin = new Thickness(0, 12, 0, 0);
         _total.DataContext = null;
         _total.Loaded += (_, _) => RowFill.Attach(_total);
-        _head =new StackPanel
+        _pauseResumeIcon = new FontIcon { FontSize = 14 };
+        _pauseResumeText = new TextBlock();
+        _pauseResume = new Button
+        {
+            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _pauseResumeIcon, _pauseResumeText } },
+            Height = 32,
+            Padding = new Thickness(11, 0, 11, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        _pauseResume.Click += async (_, _) =>
+        {
+            await _core.CallAsync(new { type = _pauseResumeText.Text == "Pause all" ? "pauseAll" : "resumeAll" });
+            Refresh();
+        };
+        var speedRow = new Grid { Children = { new StackPanel { Orientation = Orientation.Horizontal, Children = { _speed, _speedUnit } }, _pauseResume } };
+        _head = new StackPanel
         {
             Padding = new Thickness(16, 14, 16, 14),
             Children =
             {
-                new StackPanel { Orientation = Orientation.Horizontal, Children = { _speed, _speedUnit } },
+                speedRow,
                 _summary,
                 _total,
             },
@@ -98,7 +129,7 @@ public sealed class TrayFlyout : Window
         AutomationProperties.SetName(_list, "Downloads");
         _scroll = new ScrollViewer { Content = _list, MaxHeight = ListMaxHeight, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
-        // ----- nothing downloading: the latest finished files -----
+        // ----- the latest finished files -----
         _recent = new StackPanel { Spacing = 4, Margin = new Thickness(8, 0, 8, 8) };
         AutomationProperties.SetName(_recent, "Finished recently");
         var seeAll = new HyperlinkButton { Content = "See all", Padding = new Thickness(4, 2, 4, 2), FontSize = 12 };
@@ -107,23 +138,32 @@ public sealed class TrayFlyout : Window
         recentHead.Children.Add(new TextBlock { Text = "Finished recently", FontSize = 12, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text(secondary: true) });
         seeAll.HorizontalAlignment = HorizontalAlignment.Right;
         recentHead.Children.Add(seeAll);
+        _recentBand = Divided(new StackPanel { Children = { recentHead, _recent } });
+
+        // ----- torrents being shared -----
+        _sharingText = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text() };
+        var stopSharing = new Button { Content = "Stop", Height = 32, Padding = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+        AutomationProperties.SetName(stopSharing, "Stop sharing");
+        ToolTipService.SetToolTip(stopSharing, "Stop sharing");
+        stopSharing.Click += async (_, _) => { await _core.CallAsync(new { type = "stopSharingAll" }); Refresh(); };
+        Grid.SetColumn(stopSharing, 1);
+        _sharingBand = Divided(new Grid
+        {
+            Padding = new Thickness(16, 8, 16, 8),
+            ColumnSpacing = 8,
+            ColumnDefinitions = { new ColumnDefinition(), new ColumnDefinition { Width = GridLength.Auto } },
+            Children = { _sharingText, stopSharing },
+        });
+
+        // ----- no download at all, running or finished -----
         _empty = new StackPanel
         {
+            Padding = new Thickness(16),
+            Spacing = 2,
             Children =
             {
-                new StackPanel
-                {
-                    Padding = new Thickness(16, 24, 16, 8),
-                    Spacing = 2,
-                    Children =
-                    {
-                        new FontIcon { Glyph = "", FontSize = 32, Margin = new Thickness(0, 0, 0, 8), Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorTertiaryBrush")) },
-                        new TextBlock { Text = "Nothing downloading", FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Style = ThemedStyles.Text() },
-                        new TextBlock { Text = "Paste a link below, or download from your browser.", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Style = ThemedStyles.Text(secondary: true) },
-                    },
-                },
-                recentHead,
-                _recent,
+                new TextBlock { Text = "No downloads yet", FontWeight = FontWeights.SemiBold, HorizontalAlignment = HorizontalAlignment.Center, Style = ThemedStyles.Text() },
+                new TextBlock { Text = "Paste a link above, or download from your browser.", FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center, TextAlignment = TextAlignment.Center, TextWrapping = TextWrapping.Wrap, Style = ThemedStyles.Text(secondary: true) },
             },
         };
 
@@ -143,21 +183,14 @@ public sealed class TrayFlyout : Window
         _linkError = new TextBlock { FontSize = 12, Margin = new Thickness(2, 6, 0, 0), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
         var add = new StackPanel { Padding = new Thickness(16, 12, 16, 12), Children = { linkRow, _linkError } };
 
-        // ----- footer: pause or resume all, when downloads finish, settings, open -----
-        _pauseResumeIcon = new FontIcon { FontSize = 14 };
-        _pauseResumeText = new TextBlock();
-        _pauseResume = FooterButton(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _pauseResumeIcon, _pauseResumeText } });
-        _pauseResume.Click += async (_, _) =>
-        {
-            await _core.CallAsync(new { type = _pauseResumeText.Text == "Pause all" ? "pauseAll" : "resumeAll" });
-            Refresh();
-        };
+        // ----- footer: when downloads finish, settings, open -----
+        var whenDoneLabel = new TextBlock { Text = "When done", VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Text() };
         _whenDoneText = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap };
         var whenDoneMenu = new MenuFlyout { Placement = Microsoft.UI.Xaml.Controls.Primitives.FlyoutPlacementMode.TopEdgeAlignedLeft };
         whenDoneMenu.Opening += (_, _) => AfterDownload.FillMenu(whenDoneMenu.Items, _core, AfterDownload.QueueAction(_core));
         _whenDone = new DropDownButton
         {
-            // Text only: the chevron already says it opens a menu, and the room goes to the action's name.
+            // The current choice; the label beside it says what it is for.
             Content = _whenDoneText,
             Flyout = whenDoneMenu,
             Height = 32,
@@ -165,7 +198,7 @@ public sealed class TrayFlyout : Window
             VerticalAlignment = VerticalAlignment.Center,
             HorizontalAlignment = HorizontalAlignment.Left,
         };
-        // Its label says what it is; a tooltip would only cover the link field above it.
+        AutomationProperties.SetName(_whenDone, whenDoneLabel.Text);
         AfterDownload.QueueActionChanged += value => DispatcherQueue.TryEnqueue(() => ShowQueueAction(value));
         var settings = IconButton("", "Settings", () => { Close(); App.Current?.ShowSettings(); });
         var open = IconButton("", "Open Open Download Manager", () => { Close(); App.Current?.ShowWindow(); });
@@ -179,7 +212,7 @@ public sealed class TrayFlyout : Window
         Grid.SetColumn(settings, 2);
         Grid.SetColumn(open, 3);
         // One row of 32 px controls on an 8 px grid, with the flyout's 16 px side margins:
-        // Pause all | When done (takes the room left, trims a long action) | Settings | Open.
+        // When done | its action (takes the room left) | Settings | Open.
         foreach (var b in new[] { settings, open }) ToolTipService.SetPlacement(b, Microsoft.UI.Xaml.Controls.Primitives.PlacementMode.Bottom);
         var foot = new Grid
         {
@@ -190,7 +223,7 @@ public sealed class TrayFlyout : Window
                 new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition(),
                 new ColumnDefinition { Width = GridLength.Auto }, new ColumnDefinition { Width = GridLength.Auto },
             },
-            Children = { _pauseResume, _whenDone, settings, open },
+            Children = { whenDoneLabel, _whenDone, settings, open },
         };
         var footBand = new Border
         {
@@ -205,22 +238,33 @@ public sealed class TrayFlyout : Window
             {
                 new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto },
                 new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto },
-                new RowDefinition { Height = GridLength.Auto },
+                new RowDefinition { Height = GridLength.Auto }, new RowDefinition { Height = GridLength.Auto },
             },
         };
         var listBand = Divided(new StackPanel { Children = { _problem, _scroll } });
+        // First, so it is the first Tab stop too; the line under it parts it from whatever follows.
         var addBand = Divided(add);
+        addBand.BorderThickness = new Thickness(0, 0, 0, 1);
         _listBand = listBand;
+        // Holds the focus while no control has it, and steps out of the Tab order once it has moved on.
+        _noFocus = new ContentControl { Width = 1, Height = 1, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top, UseSystemFocusVisuals = false };
+        _noFocus.LostFocus += (_, _) => _noFocus.IsTabStop = false;
+        AutomationProperties.SetName(_noFocus, AppPaths.AppName);
+        _root.Children.Add(_noFocus);
+        _root.Children.Add(addBand);
         _root.Children.Add(_head);
         _root.Children.Add(listBand);
+        _root.Children.Add(_recentBand);
         _root.Children.Add(_empty);
-        _root.Children.Add(addBand);
+        _root.Children.Add(_sharingBand);
         _root.Children.Add(footBand);
-        Grid.SetRow(_head, 0);
-        Grid.SetRow(listBand, 1);
-        Grid.SetRow(_empty, 1);
-        Grid.SetRow(addBand, 2);
-        Grid.SetRow(footBand, 3);
+        Grid.SetRow(addBand, 0);
+        Grid.SetRow(_head, 1);
+        Grid.SetRow(listBand, 2);
+        Grid.SetRow(_recentBand, 3);
+        Grid.SetRow(_empty, 3);
+        Grid.SetRow(_sharingBand, 4);
+        Grid.SetRow(footBand, 5);
         _root.KeyDown += (_, e) =>
         {
             if (e.Key == Windows.System.VirtualKey.Escape) { e.Handled = true; Close(); }
@@ -245,9 +289,18 @@ public sealed class TrayFlyout : Window
 
         Activated += (_, e) =>
         {
-            if (e.WindowActivationState == WindowActivationState.Deactivated && IsOpen) Close();
+            if (e.WindowActivationState == WindowActivationState.Deactivated) FocusLost();
         };
-        _tick.Tick += (_, _) => Refresh();
+        _tick.Tick += (_, _) =>
+        {
+            // Open without the focus: another window coming to the front closes it, as losing the focus would.
+            if (_inFront is { } before && GetForegroundWindow() is var now && now != before)
+            {
+                _inFront = null;
+                if (now != Hwnd) { Close(); return; }
+            }
+            Refresh();
+        };
         ThemeColors.Changed += () => { if (IsOpen) { foreach (var row in _rows.Values) row.Update(); } };
         // Closed by the X of Alt+F4: keep the window, only hide it.
         AppWindow.Closing += (_, e) => { e.Cancel = true; Close(); };
@@ -257,38 +310,118 @@ public sealed class TrayFlyout : Window
     /// For the tray icon's click: opens the flyout, or closes it. A click on the icon while the flyout
     /// is open first takes the focus away (which closes it); that click must not open it again.
     /// </summary>
-    public void Toggle(RectInt32 anchor, bool byKeyboard)
+    public void Toggle(RectInt32 anchor)
     {
         if (IsOpen) { Close(); return; }
         if (Environment.TickCount64 - _closedAt < 400) return;
-        Open(anchor, byKeyboard);
+        Open(anchor);
     }
 
-    public void Open(RectInt32 anchor, bool byKeyboard)
+    /// <summary>
+    /// A click elsewhere closes the flyout. While it is still opening, though, Windows sometimes hands the
+    /// focus straight back to the window before it; closing then would swallow the click on the icon.
+    /// </summary>
+    private void FocusLost()
     {
+        if (!IsOpen) return;
+        var front = GetForegroundWindow();
+        GetWindowThreadProcessId(front, out var owner);
+        if (_askedAgain || Environment.TickCount64 - _openedAt > 250 || (owner == Environment.ProcessId && front != Hwnd)) { Close(); return; }
+        _askedAgain = true;
+        var opening = _opening;
+        DispatcherQueue.TryEnqueue(() =>
+        {
+            if (!IsOpen || opening != _opening) return;
+            SetForegroundWindow(Hwnd);
+            var now = GetForegroundWindow();
+            if (now != Hwnd) _inFront = now;
+        });
+    }
+
+    public void Open(RectInt32 anchor)
+    {
+        _openedAt = Environment.TickCount64;
+        _askedAgain = false;
+        _inFront = null;
         _anchor = anchor;
-        _byKeyboard = byKeyboard;
         IsOpen = true;
+        var opening = ++_opening;
+        _idle?.Stop();
+        _most = FirstRows;
         _link.Text = "";
         _linkError.Visibility = Visibility.Collapsed;
         _total.DataContext = _totals;
         ShowQueueAction(AfterDownload.QueueAction(_core));
         Refresh();
-        var visual = ElementCompositionPreview.GetElementVisual(_root);
-        visual.Opacity = 0;
-        Place(FlyoutWidth, 480);
-        AppWindow.Show();
+        _scroll.ChangeView(null, 0, null, disableAnimation: true);
+        var first = !_ready;
+        if (first) { Cloak(true); Place(FlyoutWidth, 480); AppWindow.Show(); }
+        Fit();
+        FocusNothing();
         Activate();
         SetForegroundWindow(Hwnd);
         _tick.Start();
-        // Size it to its content once laid out, then slide it in.
-        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-        {
-            if (!IsOpen) return;
-            Fit();
-            Reveal();
-            FocusFirst();
-        });
+        _root.UpdateLayout();
+        Uncover(opening, first);
+    }
+
+    /// <summary>Lifts the cloak once the refreshed content has been drawn, so nothing half-made is ever seen.</summary>
+    private async void Uncover(int opening, bool first)
+    {
+        var compositor = ElementCompositionPreview.GetElementVisual(_root).Compositor;
+        // Opened before it was ready: the window's very first frames are still blank, and it may not know its scale yet.
+        if (first) await compositor.RequestCommitAsync();
+        // With nothing of the app on screen the compositor can take 100 ms or more to wake up for that frame.
+        // What was prepared is as good as right already, so it is not worth waiting for.
+        var drawn = compositor.RequestCommitAsync().AsTask();
+        await (first ? drawn : Task.WhenAny(drawn, Task.Delay(20)));
+        if (!IsOpen || opening != _opening) return;
+        if (first) { Fit(); FocusNothing(); }
+        Glide();
+        Cloak(false);
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => ShowMore(opening));
+    }
+
+    /// <summary>Adds the rest of a long list, a few rows at a time.</summary>
+    private void ShowMore(int opening)
+    {
+        if (!IsOpen || opening != _opening || _rows.Count < _most) return;
+        _most += FirstRows;
+        Refresh();
+        DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () => ShowMore(opening));
+    }
+
+    /// <summary>Gets the flyout ready a moment after the app has started, when it has nothing better to do.</summary>
+    public void PrepareWhenIdle()
+    {
+        _idle = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1.5) };
+        _idle.Tick += (_, _) => { _idle.Stop(); PrepareSoon(); };
+        _idle.Start();
+    }
+
+    public void PrepareSoon() => DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+    {
+        if (IsOpen || _ready) return;
+        _most = FirstRows;
+        Fill();
+        Cloak(true);
+        Place(FlyoutWidth, _root.DesiredSize.Height);
+        AppWindow.Show(activateWindow: false);
+        _ready = true;
+    });
+
+    /// <summary>Closed and not kept ready: for the tray icon's menu, which borrows this window and must give the focus back.</summary>
+    public void StandDown()
+    {
+        Close();
+        _ready = false;
+        AppWindow.Hide();
+    }
+
+    private void Cloak(bool on)
+    {
+        var value = on ? 1 : 0;
+        DwmSetWindowAttribute(Hwnd, 13, ref value, sizeof(int)); // DWMWA_CLOAK
     }
 
     public new void Close()
@@ -297,20 +430,30 @@ public sealed class TrayFlyout : Window
         IsOpen = false;
         _closedAt = Environment.TickCount64;
         _tick.Stop();
+        // Hidden first, not only cloaked, so Windows gives the focus back to the window before it.
         AppWindow.Hide();
-        // Take the rows down: their fills stop listening and animating while the flyout is hidden.
-        _list.Children.Clear();
-        _recent.Children.Clear();
-        _rows.Clear();
-        _order = [];
+        _ready = false;
+        // The fills stop listening and animating, and a long list's extra rows go.
+        foreach (var row in _rows.Values) row.Rest();
+        foreach (var id in _order.Skip(FirstRows))
+        {
+            _list.Children.Remove(_rows[id].Root);
+            _rows.Remove(id);
+        }
+        _order = _order.Take(FirstRows).ToList();
         _total.DataContext = null;
+        PrepareSoon();
     }
 
     // ----- contents -----
 
     private void Refresh()
     {
-        if (!IsOpen) return;
+        if (IsOpen) Fill();
+    }
+
+    private void Fill()
+    {
         var all = _vm.All.ToList();
         var pending = all.Where(i => !i.IsCompleted)
             .OrderBy(i => i.IsActive ? 0 : i.IsFailed ? 1 : i.State == "paused" ? 2 : 3)
@@ -319,15 +462,22 @@ public sealed class TrayFlyout : Window
         var nothing = pending.Count == 0;
         _head.Visibility = nothing ? Visibility.Collapsed : Visibility.Visible;
         _listBand.Visibility = nothing ? Visibility.Collapsed : Visibility.Visible;
-        _empty.Visibility = nothing ? Visibility.Visible : Visibility.Collapsed;
 
         var heightBefore = _root.DesiredSize.Height;
-        if (nothing) ShowRecent(all);
-        else
+        ShowRows(pending.Take(_most).ToList());
+        if (!nothing) ShowTotals(pending);
+        // Fewer finished files under a long list, so the flyout keeps to a small screen.
+        ShowRecent(all, Math.Clamp(5 - pending.Count, 1, 3));
+        // The link field's own line is above it when there is no list between them.
+        _recentBand.BorderThickness = new Thickness(0, nothing ? 0 : 1, 0, 0);
+        _empty.Visibility = nothing && _recent.Children.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var shared = _vm.Shared.ToList();
+        _sharingBand.Visibility = shared.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (shared.Count > 0)
         {
-            if (_recent.Children.Count > 0) _recent.Children.Clear();
-            ShowRows(pending);
-            ShowTotals(pending);
+            var text = MainViewModel.SharingText(shared);
+            _sharingText.Text = char.ToUpperInvariant(text[0]) + text[1..];
         }
 
         var failed = pending.Where(i => i.IsFailed).ToList();
@@ -359,33 +509,42 @@ public sealed class TrayFlyout : Window
         var order = items.Select(i => i.Id).ToList();
         if (!order.SequenceEqual(_order))
         {
-            foreach (var gone in _rows.Keys.Except(order).ToList()) _rows.Remove(gone);
-            _list.Children.Clear();
-            foreach (var item in items)
+            foreach (var gone in _rows.Keys.Except(order).ToList()) { _rows[gone].Rest(); _rows.Remove(gone); }
+            // Rows that are already in place stay; only what comes after them is put in again.
+            var same = 0;
+            while (same < order.Count && same < _order.Count && order[same] == _order[same]) same++;
+            while (_list.Children.Count > same) _list.Children.RemoveAt(_list.Children.Count - 1);
+            foreach (var item in items.Skip(same))
             {
                 if (!_rows.TryGetValue(item.Id, out var row)) _rows[item.Id] = row = new Row(this, item, finished: false);
                 _list.Children.Add(row.Root);
             }
             _order = order;
         }
-        foreach (var row in _rows.Values) row.Update();
+        foreach (var row in _rows.Values)
+        {
+            row.Update();
+            if (IsOpen) row.Wake();
+        }
     }
 
-    private void ShowRecent(List<DownloadItem> all)
+    private void ShowRecent(List<DownloadItem> all, int most)
     {
-        if (_list.Children.Count > 0) { _list.Children.Clear(); _rows.Clear(); _order = []; }
-        var latest = all.Where(i => i.IsCompleted).OrderByDescending(i => i.FinishedAt).Take(3).ToList();
-        var ids = latest.Select(i => i.Id).ToList();
-        if (ids.SequenceEqual(_recent.Children.OfType<FrameworkElement>().Select(e => (ulong)e.Tag))) return;
+        var latest = all.Where(i => i.IsCompleted).OrderByDescending(i => i.FinishedAt).Take(most).ToList();
+        _recentBand.Visibility = latest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var shown = latest.Select(i => (i.Id, i.StateText)).ToList();
+        if (shown.SequenceEqual(_recent.Children.OfType<FrameworkElement>().Select(e => ((ulong, string))e.Tag))) return;
+        foreach (var row in _finished) row.Rest();
+        _finished.Clear();
         _recent.Children.Clear();
         foreach (var item in latest)
         {
             var row = new Row(this, item, finished: true);
-            row.Root.Tag = item.Id;
+            row.Root.Tag = (item.Id, item.StateText);
             row.Update();
+            _finished.Add(row);
             _recent.Children.Add(row.Root);
         }
-        foreach (var child in ((StackPanel)_recent.Parent).Children.Skip(1)) child.Visibility = latest.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowTotals(List<DownloadItem> pending)
@@ -440,10 +599,9 @@ public sealed class TrayFlyout : Window
 
     private void ShowQueueAction(string value)
     {
-        // The short form ("Shut down", "Close the app") keeps the footer on one line.
-        var shortForm = AfterDownload.QueueActions.FirstOrDefault(x => x.Value == value).Short ?? "";
-        _whenDoneText.Text = value == "nothing" || shortForm.Length == 0 ? "When done" : char.ToUpper(shortForm[0]) + shortForm[1..];
-        AutomationProperties.SetName(_whenDone, $"When downloads finish: {AfterDownload.Label(value)}");
+        // As in the menu, except the one name too long for the footer.
+        _whenDoneText.Text = value == "quit" ? "Close the app" : AfterDownload.Label(value);
+        AutomationProperties.SetHelpText(_whenDone, AfterDownload.Label(value));
     }
 
     private async void AddLink()
@@ -455,9 +613,15 @@ public sealed class TrayFlyout : Window
             App.Current?.ShowAddDialog(null);
             return;
         }
+        if (Torrents.IsLink(text))
+        {
+            Close();
+            App.Current?.ShowNewTorrent(text);
+            return;
+        }
         if (!Uri.TryCreate(text, UriKind.Absolute, out var uri) || uri.Scheme is not ("http" or "https" or "ftp"))
         {
-            ShowLinkError("Paste a full link that starts with http:// or https://.");
+            ShowLinkError("Paste a full link that starts with http://, https:// or magnet:.");
             return;
         }
         var reply = await _core.CallAsync(new { type = "add", url = text });
@@ -520,40 +684,39 @@ public sealed class TrayFlyout : Window
         return GetDpiForMonitor(monitor, 0, out var dpi, out _) == 0 ? dpi : 96;
     }
 
-    private void Reveal()
+    /// <summary>The content settles upwards as the flyout appears. It is readable from the first frame, so it does not fade.</summary>
+    private void Glide()
     {
         var visual = ElementCompositionPreview.GetElementVisual(_root);
         var animation = ViewSettings.Current.Animation;
         if (animation == "off" || !new Windows.UI.ViewManagement.UISettings().AnimationsEnabled)
-        {
-            visual.Opacity = 1;
             return;
-        }
         var compositor = visual.Compositor;
-        var duration = TimeSpan.FromMilliseconds(animation == "lively" ? 280 : 180);
+        var duration = TimeSpan.FromMilliseconds(animation == "lively" ? 260 : 160);
         var ease = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1f));
-        var fade = compositor.CreateScalarKeyFrameAnimation();
-        fade.InsertKeyFrame(0, 0);
-        fade.InsertKeyFrame(1, 1, ease);
-        fade.Duration = duration;
         var rise = compositor.CreateVector3KeyFrameAnimation();
         ElementCompositionPreview.SetIsTranslationEnabled(_root, true);
         rise.InsertKeyFrame(0, new Vector3(0, animation == "lively" ? 16 : 8, 0));
         rise.InsertKeyFrame(1, Vector3.Zero, ease);
         rise.Duration = duration;
-        visual.StartAnimation("Opacity", fade);
         visual.StartAnimation("Translation", rise);
     }
 
-    private void FocusFirst()
+    /// <summary>
+    /// Opens with no control focused. WinUI always focuses something in an active window, so an
+    /// unseen element takes it: Esc works, and the first Tab goes to the link field.
+    /// </summary>
+    private void FocusNothing()
     {
-        // Opened with the mouse: the link field, so Ctrl+V and Enter add a download straight away.
-        // Opened with the keyboard: the first control, with its focus rectangle.
-        if (_byKeyboard && FocusManager.FindFirstFocusableElement(_root) is Control first) first.Focus(FocusState.Keyboard);
-        else _link.Focus(FocusState.Programmatic);
+        _noFocus.IsTabStop = true;
+        _noFocus.Focus(FocusState.Programmatic);
     }
 
     // ----- building blocks -----
+
+    private static Brush StateText(DownloadItem item, Func<Windows.UI.Color> color, string name) => item.Downloaded > 0 && RowFill.PlainStateText
+        ? ThemeColors.Brush(() => ThemeColors.Text, "text")
+        : ThemeColors.Brush(color, name);
 
     /// <summary>The structure RowFill draws into: a track and the lit part with its two sweep layers.</summary>
     private static Grid FillGrid(double height, double radius) => new()
@@ -569,14 +732,6 @@ public sealed class TrayFlyout : Window
         Child = child,
         BorderThickness = new Thickness(0, 1, 0, 0),
         Style = ThemedStyles.Get("Border", null, ("BorderBrush", "DividerStrokeColorDefaultBrush")),
-    };
-
-    private static Button FooterButton(object content) => new()
-    {
-        Content = content,
-        Height = 32,
-        Padding = new Thickness(11, 0, 11, 0),
-        VerticalAlignment = VerticalAlignment.Center,
     };
 
     private static Button IconButton(string glyph, string name, Action action)
@@ -617,7 +772,6 @@ public sealed class TrayFlyout : Window
             _item = item;
             _finished = finished;
             _fill = FillGrid(double.NaN, 6);
-            _fill.DataContext = finished ? null : item;
             if (!finished) _fill.Loaded += (_, _) => RowFill.Attach(_fill);
 
             _name = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, TextWrapping = TextWrapping.NoWrap, Style = ThemedStyles.Text() };
@@ -664,11 +818,34 @@ public sealed class TrayFlyout : Window
                 if (finished) { if (item.FilePath is { } path) Shell.Open(path); }
                 else App.Current?.ShowProgressWindow(item);
             };
-            item.PropertyChanged += (_, e) =>
-            {
-                if (e.PropertyName == nameof(DownloadItem.Icon)) ShowIcon();
-            };
             ShowIcon();
+            Wake();
+        }
+
+        private bool _awake;
+
+        /// <summary>Follows the download: its icon, and its fill with the moving light.</summary>
+        public void Wake()
+        {
+            // A finished one has no fill to move, and its icon may still arrive while the flyout is closed.
+            if (_awake || !(_owner.IsOpen || _finished)) return;
+            _awake = true;
+            _item.PropertyChanged += OnItemChanged;
+            if (!_finished) _fill.DataContext = _item;
+        }
+
+        /// <summary>Stops following it, while the flyout is closed or once the row is gone.</summary>
+        public void Rest()
+        {
+            if (!_awake) return;
+            _awake = false;
+            _item.PropertyChanged -= OnItemChanged;
+            _fill.DataContext = null;
+        }
+
+        private void OnItemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(DownloadItem.Icon)) ShowIcon();
         }
 
         private bool FocusWithin() => FocusManager.GetFocusedElement(Root.XamlRoot) is DependencyObject f && IsWithin(f, Root);
@@ -706,7 +883,7 @@ public sealed class TrayFlyout : Window
             string rest;
             if (_finished)
             {
-                rest = Join(item.SizeText, Finished(item.FinishedAt));
+                rest = Join(item.CanShare && item.StateText != "Done" ? item.StateText : "", item.SizeText, Finished(item.FinishedAt));
             }
             else
             {
@@ -719,12 +896,12 @@ public sealed class TrayFlyout : Window
                         break;
                     case "paused" when item.AwaitingConfirmation:
                         lead = "Waiting for you";
-                        leadBrush = ThemeColors.Brush(() => ThemeColors.Caution, "caution");
+                        leadBrush = StateText(item, () => ThemeColors.Caution, "caution");
                         rest = item.SizeText;
                         break;
                     case "paused":
                         lead = item.BarText;
-                        leadBrush = ThemeColors.Brush(() => ThemeColors.Caution, "caution");
+                        leadBrush = StateText(item, () => ThemeColors.Caution, "caution");
                         rest = item.SizeText;
                         break;
                     case "queued":
@@ -732,7 +909,7 @@ public sealed class TrayFlyout : Window
                         break;
                     case "failed":
                         lead = item.LinkExpired ? "Link expired" : "Failed";
-                        leadBrush = ThemeColors.Brush(() => ThemeColors.Critical, "critical");
+                        leadBrush = StateText(item, () => ThemeColors.Critical, "critical");
                         rest = item.LinkExpired ? item.SizeText : item.Error ?? item.SizeText;
                         break;
                     default:
@@ -799,6 +976,8 @@ public sealed class TrayFlyout : Window
     }
 
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hwnd, out int processId);
     [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
     [DllImport("shcore.dll")] private static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint dpiX, out uint dpiY);
 }

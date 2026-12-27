@@ -11,28 +11,38 @@ repository.workspace = true
 default = ["runtime"]
 # The engine, queue, state and IPC server. The native host builds without it to stay small.
 runtime = [
+    "dep:anyhow",
     "dep:chrono",
     "dep:futures-util",
+    "dep:librqbit",
+    "dep:librqbit-upnp",
     "dep:percent-encoding",
     "dep:reqwest",
     "dep:rusqlite",
     "dep:sha2",
     "dep:tokio",
     "dep:tokio-util",
+    "dep:windows-sys",
 ]
 
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+anyhow = { version = "1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["clock"], optional = true }
 futures-util = { version = "0.3", optional = true }
+librqbit = { version = "9.1", default-features = false, features = ["default-tls"], optional = true }
+librqbit-upnp = { version = "9.1", optional = true }
 percent-encoding = { version = "2", optional = true }
 reqwest = { version = "0.12", features = ["stream"], optional = true }
 rusqlite = { version = "0.32", features = ["bundled"], optional = true }
 sha2 = { version = "0.10", optional = true }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "io-util", "net", "process"], optional = true }
 tokio-util = { version = "0.7", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl"], optional = true }
 
 [dev-dependencies]
 tempfile = "3"
