@@ -29,6 +29,12 @@ pub struct CoreConfig {
     /// Overrides the per-user endpoint name (for tests).
     #[serde(default)]
     pub endpoint: Option<String>,
+    /// The connection is metered at the start; the app reports changes with `setMetered`.
+    #[serde(default)]
+    pub metered: bool,
+    /// Torrents talk to this computer only (for tests).
+    #[serde(default)]
+    pub torrents_local: bool,
 }
 
 fn yes() -> bool {
@@ -67,7 +73,13 @@ impl Core {
         };
         let manager = Manager::start(
             store,
-            ManagerConfig { default_download_dir: config.default_download_dir, tools_dir: config.tools_dir },
+            ManagerConfig {
+                default_download_dir: config.default_download_dir,
+                tools_dir: config.tools_dir,
+                torrents_dir: config.data_dir.join("torrents"),
+                metered: config.metered,
+                torrents_local: config.torrents_local,
+            },
             event_sink,
         );
         let stop = CancellationToken::new();

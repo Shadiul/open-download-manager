@@ -16,12 +16,18 @@ public abstract class ToolWindow : Window
 {
     private readonly Image _glyph = new() { Width = 16, Height = 16, VerticalAlignment = VerticalAlignment.Center };
 
+    /// <summary>The window's width in view pixels; on screen it grows with the display's scale.</summary>
+    private readonly int _width;
+    private double _scale;
+
+    /// <param name="width">In view pixels: 600 is 600 real pixels at 100%, 900 at 150%.</param>
     protected ToolWindow(string title, int width)
     {
+        _width = width;
         Title = title;
         SystemBackdrop = Appearance.Backdrop();
         AppWindow.SetIcon(AppPaths.IconPath);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(width, 400));
+        SetScale(WindowScale.Of(this));
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
             p.IsResizable = false;
@@ -73,6 +79,14 @@ public abstract class ToolWindow : Window
         // of it the title bar covers.
         if (Content is FrameworkElement root) root.Loaded += (_, _) =>
         {
+            // Moved to a display with another scale, or the display's scale changed.
+            root.XamlRoot.Changed += (_, _) =>
+            {
+                if (!SetScale(root.XamlRoot.RasterizationScale)) return;
+                FitHeight();
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
+            };
+            SetScale(root.XamlRoot.RasterizationScale);
             FitHeight();
             CenterOnScreen();
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => { FitHeight(); CenterOnScreen(); });
@@ -83,6 +97,16 @@ public abstract class ToolWindow : Window
     /// <summary>The white glyph on a dark window, the dark one on a light window.</summary>
     /// <summary>The chosen app icon, full colour without its tile, sharp at the window's scale.</summary>
     private void ShowGlyph() => IconFrames.Show(_glyph, 16);
+
+    /// <summary>Gives the window its width at this scale; FitHeight then sets the height. False if it had it already.</summary>
+    private bool SetScale(double scale)
+    {
+        if (scale <= 0 || Math.Abs(scale - _scale) < 0.001) return false;
+        _scale = scale;
+        _asked = _extra = 0;   // the hidden caption's height changes with the scale: FitHeight learns it again
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(WindowScale.Pixels(_width, scale), WindowScale.Pixels(400, scale)));
+        return true;
+    }
 
     protected void FitHeight()
     {

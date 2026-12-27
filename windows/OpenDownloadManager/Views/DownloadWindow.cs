@@ -6,6 +6,7 @@ using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
+using Microsoft.UI.Xaml.Markup;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using OpenDownloadManager.Core;
@@ -16,13 +17,17 @@ using Windows.Foundation;
 namespace OpenDownloadManager.Views;
 
 /// <summary>
-/// One download's window, modelled on the Windows file copy dialog: "54% complete", a speed graph
-/// drawn across the progress, name, time and size remaining, and "More details" for the
-/// connections. Fixed size; closing it does not stop the download.
+/// One download's window, modelled on the Windows file copy dialog: "54% complete" and a plain
+/// progress bar. "More details" swaps the bar for the speed graph drawn across the progress, and
+/// adds the name, time and size remaining and a card that opens to show the chunks. Closing the
+/// window does not stop the download.
 /// </summary>
 public sealed partial class DownloadWindow : Window
 {
-    private const int WindowWidth = 520;
+    /// <summary>In view pixels; on screen it grows with the display's scale. Wider only when Windows' text
+    /// size makes the chunks' table need it.</summary>
+    private int WindowWidth => (int)Math.Max(520, 90 + _columns.Sum() + ColumnGap + 2 * MinGap);
+    private double _scale;
 
     /// <summary>The spacing rhythm: between sections, and inside a section.</summary>
     private const double Section = 16, Inner = 6;
@@ -32,9 +37,23 @@ public sealed partial class DownloadWindow : Window
     private readonly DispatcherQueueTimer _timer;
 
     private readonly TextBlock _route = Text(caption: true, secondary: true);
-    private readonly TextBlock _headline = new() { FontSize = 20, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
-    private readonly Button _pause = IconButton("", "Pause");
-    private readonly Button _cancel = IconButton("", "Cancel download");
+    private readonly TextBlock _headline = new() { FontSize = DialogText.TitleSize, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+    private readonly Button _pause = IconButton(PauseGlyph, 9, "Pause");
+    private readonly Button _cancel = IconButton("\uE711", 11, "Cancel download");
+    /// <summary>The simple view's progress; "More details" shows the graph in its place.</summary>
+    private readonly ProgressBar _bar = new()
+    {
+        Minimum = 0,
+        Maximum = 1,
+        // As thick as the copy dialog's, on a track of the same height instead of the usual hairline.
+        MinHeight = BarHeight,
+        CornerRadius = Corners(),
+        Resources = { ["ProgressBarTrackHeight"] = BarHeight, ["ProgressBarTrackCornerRadius"] = Corners() },
+        Style = ThemedStyles.Get("ProgressBar", null, ("Background", "ControlStrokeColorDefaultBrush")),
+        Foreground = ProgressGreen,
+    };
+    private const double BarHeight = 16;
+    private readonly StackPanel _graphSection;
     private readonly Canvas _graph = new();
     private readonly Border _graphFrame;
 
@@ -50,9 +69,13 @@ public sealed partial class DownloadWindow : Window
     private readonly Button _detailsToggle;
     private readonly FontIcon _detailsChevron = new() { Glyph = "", FontSize = 10 };
     private readonly TextBlock _detailsLabel = new() { Text = "More details" };
-    private readonly StackPanel _details = new() { Spacing = Inner + 2, Visibility = Visibility.Collapsed };
-    private readonly Grid _map = new() { Height = 6, CornerRadius = new CornerRadius(3) };
-    private readonly StackPanel _parts = new() { Spacing = 12 };
+    /// <summary>The chunks' card: its title row opens and closes it.</summary>
+    private readonly Border _chunksCard;
+    private readonly Button _chunksToggle;
+    private readonly FontIcon _chunksChevron = new() { FontSize = 10 };
+    private readonly StackPanel _details = new() { Visibility = Visibility.Collapsed };
+    private readonly Grid _map = new() { Height = 6, CornerRadius = new CornerRadius(3), Margin = new Thickness(12, 4, 16, 6) };
+    private readonly StackPanel _parts = new() { Spacing = 6 };
     private readonly TextBlock _connSummary = Text(caption: true, secondary: true);
     private readonly StackPanel _buttons = new() { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
     private readonly Button _open = new() { Content = "Open" };
@@ -71,12 +94,17 @@ public sealed partial class DownloadWindow : Window
     private Rectangle? _doneArea;
     private PathFigure? _areaFigure;
     private LineSegment? _areaClose;
-    private Polyline? _line;
     private Line? _speedLine;
+    /// <summary>The grid over the part already downloaded, shown as far as that part goes.</summary>
+    private RectangleGeometry? _doneGridClip;
+    private readonly TranslateTransform _speedLabelAt = new();
     private JsonArray? _segments;
+    /// <summary>Each chunk's position at the last look and its smoothed speed, by where the chunk starts.</summary>
+    private Dictionary<long, (long Cursor, double Speed)> _chunkSpeeds = [];
+    private long _chunkSpeedsAt;
     private long _total;
     private bool _polling;
-    private bool _expanded;
+    private bool _expanded, _chunksOpen;
 
     public ulong Id => _item.Id;
 
@@ -87,30 +115,42 @@ public sealed partial class DownloadWindow : Window
         SystemBackdrop = Appearance.Backdrop();
 
         // ----- header: route, then "54% complete" with pause and cancel -----
-        var headline = new Grid { ColumnSpacing = 4, MinHeight = 34 };
+        var headline = new Grid { ColumnSpacing = 47 - IconButtonSize, MinHeight = 34 };
         headline.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         headline.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headline.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headline.Children.Add(_headline);
         Grid.SetColumn(_pause, 1);
         Grid.SetColumn(_cancel, 2);
+        _cancel.Margin = new Thickness(0, 0, -5, 0); // the cross, not its button, lines up with the graph's edge
         headline.Children.Add(_pause);
         headline.Children.Add(_cancel);
 
         // ----- the speed graph -----
+        _speedLabel.HorizontalAlignment = HorizontalAlignment.Right;
+        _speedLabel.VerticalAlignment = VerticalAlignment.Top;
+        _speedLabel.Margin = new Thickness(0, 0, 5, 0);
+        _speedLabel.RenderTransform = _speedLabelAt;
+        // Two hairlines, the outer one stronger.
         _graphFrame = new Border
         {
-            Height = 92,
+            Height = GraphHeight,
             BorderThickness = new Thickness(1),
-            Style = CardStyle,
-            Child = _graph,
+            CornerRadius = Corners(),
+            Child = new Border
+            {
+                BorderThickness = new Thickness(1),
+                CornerRadius = Corners(1),
+                Child = new Grid { CornerRadius = Corners(2), Children = { _graph, _speedLabel } },
+            },
         };
         _graphFrame.SizeChanged += (_, _) => BuildGraph();
 
         _finishingPanel = new Border
         {
-            Height = 92,
+            Height = GraphHeight,
             BorderThickness = new Thickness(1),
+            CornerRadius = Corners(),
             Style = CardStyle,
             Visibility = Visibility.Collapsed,
             Child = new StackPanel
@@ -122,42 +162,48 @@ public sealed partial class DownloadWindow : Window
                 Children = { new ProgressRing { IsActive = true, Width = 22, Height = 22 }, _finishingText },
             },
         };
-        _speedLabel.HorizontalAlignment = HorizontalAlignment.Right;
 
         // ----- facts, label column then value column -----
         _facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(118) });
         _facts.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         foreach (var label in new[] { "Name:", "Time remaining:", "Size remaining:" }) AddFact(label);
+        // A torrent comes from many people at once, and in no chunks to show.
+        if (item.IsTorrent) foreach (var label in new[] { "People:", "Uploaded:" }) AddFact(label);
 
-        // ----- more details: the connection map and each connection, in a fixed scrolling area -----
-        _detailsToggle = new Button
-        {
-            Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _detailsChevron, _detailsLabel } },
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-            Padding = new Thickness(6, 4, 8, 4),
-        };
+        // ----- more details: one bar for the whole file, and a table of its chunks that scrolls past eight -----
+        _detailsToggle = QuietButton();
+        _detailsToggle.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { _detailsChevron, _detailsLabel } };
+        _detailsToggle.BorderThickness = new Thickness(0);
+        _detailsToggle.Padding = new Thickness(6, 4, 8, 4);
         _detailsToggle.Click += (_, _) => SetExpanded(!_expanded);
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_detailsToggle, "More details");
+
+        var title = new Grid { ColumnSpacing = 12 };
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        title.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _connSummary.VerticalAlignment = VerticalAlignment.Center;
+        Grid.SetColumn(_connSummary, 1);
+        Grid.SetColumn(_chunksChevron, 2);
+        title.Children.Add(Text(text: "Chunks"));
+        title.Children.Add(_connSummary);
+        title.Children.Add(_chunksChevron);
+        _chunksToggle = QuietButton();
+        _chunksToggle.Content = title;
+        _chunksToggle.HorizontalAlignment = _chunksToggle.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        _chunksToggle.BorderThickness = new Thickness(0);
+        _chunksToggle.Padding = new Thickness(12, 8, 16, 8);
+        _chunksToggle.Click += (_, _) => SetChunksOpen(!_chunksOpen);
         ToolTipService.SetToolTip(_map, "The whole file: each chunk is one connection's part, filled as it arrives");
-        _connSummary.HorizontalAlignment = HorizontalAlignment.Right;
-        _details.Children.Add(new Grid
-        {
-            Children =
-            {
-                Text(caption: true, secondary: true, text: "Connections"),
-                _connSummary,
-            },
-        });
         _details.Children.Add(_map);
-        _details.Children.Add(new Border
+        _details.Children.Add(TableHeader());
+        _details.Children.Add(new ScrollViewer { Height = 188, Content = _parts, Padding = new Thickness(12, 8, 16, 8), VerticalScrollBarVisibility = ScrollBarVisibility.Auto });
+        _chunksCard = new Border
         {
-            Height = 168,
-            CornerRadius = new CornerRadius(4),
+            CornerRadius = Corners(),
             BorderThickness = new Thickness(1),
             Style = CardStyle,
-            Child = new ScrollViewer { Content = _parts, Padding = new Thickness(12, 10, 16, 10), VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
-        });
+            Child = new StackPanel { Children = { _chunksToggle, _details } },
+        };
 
         // ----- footer: details toggle on the left, buttons on the right -----
         _open.Style = Res<Style>("AccentButtonStyle");
@@ -166,25 +212,42 @@ public sealed partial class DownloadWindow : Window
         _close.Click += (_, _) => Close();
         _pause.Click += async (_, _) => await TogglePause();
         _cancel.Click += async (_, _) => await CancelDownload();
-        var footer = new Grid();
+        var footer = new Grid { Padding = new Thickness(20, Section, 20, Section) };
         footer.Children.Add(_detailsToggle);
         footer.Children.Add(_buttons);
 
         // Sections a fixed distance apart, with tighter spacing inside each; the window's height then
         // follows the content (FitHeight), so nothing is left empty at the bottom.
-        var body = _progressBody = new StackPanel { Padding = new Thickness(20, 12, 20, 20), Spacing = Section, VerticalAlignment = VerticalAlignment.Top };
+        var body = new StackPanel { Padding = new Thickness(20, 12, 20, Section), Spacing = Section };
         body.Children.Add(new StackPanel { Spacing = 2, Children = { _route, headline } });
-        body.Children.Add(new StackPanel { Spacing = Inner, Children = { _speedLabel, new Grid { Children = { _graphFrame, _finishingPanel } } } });
+        body.Children.Add(_bar);
+        _graphSection = new StackPanel { Spacing = Inner, Children = { new Grid { Children = { _graphFrame, _finishingPanel } } } };
+        body.Children.Add(_graphSection);
         body.Children.Add(_facts);
-        body.Children.Add(footer);
-        body.Children.Add(_details);
-        var root = new Grid { VerticalAlignment = VerticalAlignment.Top, Children = { body, BuildEnd() } };
+        body.Children.Add(_chunksCard);
+        // The footer under a line across the whole window, as in the copy dialog.
+        var divided = new Border { Child = footer, BorderThickness = new Thickness(0, 1, 0, 0), Style = DividerStyle };
+        _progressBody = new StackPanel { VerticalAlignment = VerticalAlignment.Top, Children = { body, divided } };
+        var root = new Grid { VerticalAlignment = VerticalAlignment.Top, Children = { _progressBody, BuildEnd() } };
+        foreach (var t in new[] { _headline, _detailsLabel, _endTitle, _endSub, _endHint, _fileName, _folderValue, _sourceValue, _afterText }) t.FontFamily = CopyFont;
+        foreach (var b in new[] { _open, _folder, _close, _afterButton, _endPrimary, _endSecondary, _endClose }) b.FontFamily = CopyFont;
         root.KeyDown += OnKey;
         Content = root;
-        root.Loaded += (_, _) => FitHeight();
+        root.Loaded += (_, _) =>
+        {
+            // Moved to a display with another scale, or the display's scale changed.
+            root.XamlRoot.Changed += (_, _) =>
+            {
+                if (!SetScale(root.XamlRoot.RasterizationScale)) return;
+                FitHeight();
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
+            };
+            SetScale(root.XamlRoot.RasterizationScale);
+            FitHeight();
+        };
 
         AppWindow.SetIcon(AppPaths.IconPath);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(WindowWidth, 400));
+        SetScale(WindowScale.Of(this));
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
             p.IsResizable = false;
@@ -209,14 +272,19 @@ public sealed partial class DownloadWindow : Window
             StopAnimation();
             _item.PropertyChanged -= OnItemChanged;
         };
-        // The graph starts with what was recorded before this window opened.
-        var history = SpeedHistory.Get(_item.Id);
-        if (history.Count > 0 && _item.TotalSize is > 0)
-        {
-            _samples.AddRange(history);
-            _shownProgress = Math.Min(_samples[^1].At, _item.Downloaded / (double)_item.TotalSize.Value);
-        }
         Refresh();
+    }
+
+    /// <summary>The graph starts with what was recorded while it was not on screen.</summary>
+    private void LoadHistory()
+    {
+        var history = SpeedHistory.Get(_item.Id);
+        if (history.Count == 0 || _item.TotalSize is not > 0) return;
+        _samples.Clear();
+        _samples.AddRange(history);
+        _top = 0;
+        _shownProgress = Math.Min(_samples[^1].At, _item.Downloaded / (double)_item.TotalSize.Value);
+        _shownSpeed = _targetSpeed;
     }
 
     private void OnThemeChanged()
@@ -232,33 +300,64 @@ public sealed partial class DownloadWindow : Window
     private static Style CardStyle => ThemedStyles.Card(secondary: true);
     private static Style TrackStyle => ThemedStyles.Get("Grid", null, ("Background", "ControlStrokeColorDefaultBrush"));
     private static Style MapStyle => ThemedStyles.Get("Border", null, ("Background", "ControlStrokeColorDefaultBrush"));
-    private static Style GridLineStyle => ThemedStyles.Get("Line", null, ("Stroke", "DividerStrokeColorDefaultBrush"));
-    private static Style SpeedLineStyle => ThemedStyles.Get("Line", null, ("Stroke", "TextFillColorSecondaryBrush"));
+
+    // The copy dialog's own graph, measured on Windows 11: 80 pixels tall, a 10 by 5 grid, and its greens.
+    // The dialog has no dark version to match, so the dark shades keep the same steps on a dark ground.
+    private const double GraphHeight = 80;
+    private static Windows.UI.Color Shade(int light, int dark)
+    {
+        var c = ThemeColors.IsDark ? dark : light;
+        return Windows.UI.Color.FromArgb(255, (byte)(c >> 16), (byte)(c >> 8), (byte)c);
+    }
+    private static Brush ProgressGreen => ThemeColors.Brush(() => Shade(0x06B025, 0x06B025), "copy-green");
+    /// <summary>The chunks' bar: the same green, quieter than the graph above it. The table below has the numbers.</summary>
+    private static Brush ChunkGreen => ThemeColors.Brush(() => Shade(0x6CC47F, 0x5E9E63), "chunk-green");
+
+    /// <summary>The corners WinUI gives its buttons, so the graph and the bars match them; less inside a frame.</summary>
+    private static CornerRadius Corners(double inside = 0) =>
+        new(Math.Max(0, ((CornerRadius)Application.Current.Resources["ControlCornerRadius"]).TopLeft - inside));
+
     private static Style DividerStyle => ThemedStyles.Get("Border", null, ("BorderBrush", "DividerStrokeColorDefaultBrush"));
 
-    private static TextBlock Text(bool caption = false, bool secondary = false, string text = "") => new()
-    {
-        Text = text,
-        TextTrimming = TextTrimming.CharacterEllipsis,
-        TextWrapping = TextWrapping.NoWrap,
-        Style = TextStyle(caption, secondary),
-    };
+    /// <summary>The copy dialog's font; the rest of the app uses Segoe UI Variable. Set on each text, as their styles name a font.</summary>
+    private static readonly FontFamily CopyFont = DialogText.Font;
 
-    /// <summary>A small subtle icon button, like the pause and stop buttons of the copy dialog.</summary>
-    private static Button IconButton(string glyph, string tip)
+    private static TextBlock Text(bool caption = false, bool secondary = false, string text = "") => DialogText.Text(caption, secondary, text);
+
+    private const double IconButtonSize = 28;
+    private const string PauseGlyph = "\uF8AE", ResumeGlyph = "\uF5B0";
+
+    /// <summary>A small button around one of Windows' own icons.</summary>
+    private static Button IconButton(string glyph, double size, string tip)
     {
-        var b = new Button
-        {
-            Content = new FontIcon { Glyph = glyph, FontSize = 14 },
-            Width = 34,
-            Height = 34,
-            Padding = new Thickness(0),
-            Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent),
-            BorderThickness = new Thickness(0),
-        };
+        var b = QuietButton();
+        b.Content = new FontIcon { Glyph = glyph, FontSize = size, IsTextScaleFactorEnabled = false };
+        b.Width = b.Height = IconButtonSize;
+        b.Padding = new Thickness(0);
         ToolTipService.SetToolTip(b, tip);
         AutomationProperties(b, tip);
         return b;
+    }
+
+    /// <summary>WinUI's button without a fill until the pointer is on it. In high contrast it is the standard one.</summary>
+    private static Button QuietButton()
+    {
+        // Fluent's subtle fills by value: a resource looked up here would follow Windows' theme, not the window's.
+        static string Quiet(string hover, string pressed, string off) => string.Concat(new[]
+        {
+            ("Background", "Transparent"), ("BackgroundPointerOver", hover), ("BackgroundPressed", pressed), ("BackgroundDisabled", "Transparent"),
+            ("BorderBrush", "Transparent"), ("BorderBrushPointerOver", "Transparent"), ("BorderBrushPressed", "Transparent"), ("BorderBrushDisabled", "Transparent"),
+            ("ForegroundDisabled", off),
+        }.Select(b => $"<SolidColorBrush x:Key=\"Button{b.Item1}\" Color=\"{b.Item2}\"/>"));
+        return (Button)XamlReader.Load($"""
+            <Button xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+              <Button.Resources><ResourceDictionary><ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">{Quiet("#09000000", "#06000000", "#5C000000")}</ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">{Quiet("#0FFFFFFF", "#0AFFFFFF", "#5DFFFFFF")}</ResourceDictionary>
+                <ResourceDictionary x:Key="HighContrast"/>
+              </ResourceDictionary.ThemeDictionaries></ResourceDictionary></Button.Resources>
+            </Button>
+            """);
     }
 
     private static void AutomationProperties(Button b, string name) =>
@@ -291,7 +390,7 @@ public sealed partial class DownloadWindow : Window
         var done = i.IsCompleted;
         var folder = string.IsNullOrEmpty(i.SaveDir) ? "" : System.IO.Path.GetFileName(i.SaveDir.TrimEnd('\\', '/'));
         var host = Uri.TryCreate(i.Url, UriKind.Absolute, out var u) ? u.Host : "";
-        _route.Text = done ? $"Downloaded from {host} to {folder}" : $"Downloading from {host} to {folder}";
+        _route.Text = i.IsTorrent ? $"Downloading a torrent to {folder}" : done ? $"Downloaded from {host} to {folder}" : $"Downloading from {host} to {folder}";
         ToolTipService.SetToolTip(_route, $"{i.Url}\n{i.FilePath ?? i.SaveDir}");
 
         var percent = i.TotalSize is > 0 || done ? $"{i.Progress:0}% complete" : $"{Format.Bytes(i.Downloaded)} downloaded";
@@ -314,6 +413,11 @@ public sealed partial class DownloadWindow : Window
             : i.TotalSize is > 0
             ? $"{Format.Bytes(Math.Max(0, i.TotalSize.Value - i.Downloaded))} ({Format.Bytes(i.TotalSize.Value)})"
             : i.Downloaded > 0 ? $"Unknown ({Format.Bytes(i.Downloaded)} so far)" : "Unknown";
+        if (i.IsTorrent)
+        {
+            _values["People:"].Text = i.State != "downloading" ? "\u2014" : i.Connections == 0 ? "Looking for people who have it\u2026" : $"Connected to {i.PeersText}";
+            _values["Uploaded:"].Text = Format.Bytes(i.Uploaded) + (i.UploadSpeed > 0 ? $" ({Format.Speed(i.UploadSpeed)})" : "");
+        }
         _labels["Size remaining:"].Text = done ? "From:" : "Size remaining:";
         ToolTipService.SetToolTip(_values["Size remaining:"], done ? i.Url : null);
         // A failed download shows what went wrong where the time would be; a finished one, its folder.
@@ -332,9 +436,8 @@ public sealed partial class DownloadWindow : Window
         _finishingText.Text = i.Kind == "video" ? "Putting the video together…" : "Saving the file…";
         _finishingPanel.Visibility = i.IsFinishing ? Visibility.Visible : Visibility.Collapsed;
         _graphFrame.Visibility = done || i.IsFinishing ? Visibility.Collapsed : Visibility.Visible;
-        _speedLabel.Visibility = done || i.IsFinishing ? Visibility.Collapsed : Visibility.Visible;
         _cancel.Visibility = done ? Visibility.Collapsed : Visibility.Visible;
-        ((FontIcon)_pause.Content).Glyph = i.CanResume ? "" : "";
+        ((FontIcon)_pause.Content).Glyph = i.CanResume ? ResumeGlyph : PauseGlyph;
         ToolTipService.SetToolTip(_pause, i.CanResume ? "Resume" : "Pause");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_pause, i.CanResume ? "Resume" : "Pause");
 
@@ -347,8 +450,14 @@ public sealed partial class DownloadWindow : Window
         _buttons.Children.Add(_close);
         _close.Content = done ? "Close" : "Hide";
         ToolTipService.SetToolTip(_close, done ? null : "Close this window; the download carries on");
-        _detailsToggle.Visibility = i.Kind == "video" || done ? Visibility.Collapsed : Visibility.Visible;
+        _detailsToggle.Visibility = done ? Visibility.Collapsed : Visibility.Visible;
         if (done && _expanded) SetExpanded(false);
+
+        // The simple bar: running along while there is no number to show.
+        _bar.IsIndeterminate = i.IsFinishing || i.State == "connecting" || (i.State == "downloading" && i.TotalSize is not > 0);
+        _bar.ShowPaused = i.State == "paused";
+        _bar.Value = i.TotalSize is > 0 ? i.Downloaded / (double)i.TotalSize.Value : 0;
+        ShowSections();
 
         // The graph eases toward these on its own timer.
         if (done) _targetProgress = 1;
@@ -379,30 +488,55 @@ public sealed partial class DownloadWindow : Window
 
     // ----- the speed graph -----
 
+    /// <summary>The room inside the graph's two hairlines.</summary>
+    private (double W, double H) PlotSize => (_graphFrame.ActualWidth - 4, _graphFrame.ActualHeight - 4);
+
     /// <summary>
-    /// Creates the graph's shapes: faint grid lines, the shaded part already downloaded, the speed
-    /// as a filled line across the progress, and a line at the current speed. Animate() then
-    /// changes them in place.
+    /// Creates the graph's shapes, back to front: the grid, the part already downloaded with its own
+    /// grid, the speed as a solid area, and a line at the current speed. Animate() then changes them
+    /// in place.
     /// </summary>
     private void BuildGraph()
     {
         _graph.Children.Clear();
-        double w = _graphFrame.ActualWidth - 2, h = _graphFrame.ActualHeight - 2;
+        var (w, h) = PlotSize;
         if (w <= 0 || h <= 0) return;
-        var accent = ThemeColors.Accent;
-        for (var k = 1; k < 4; k++)
-            _graph.Children.Add(new Line { X1 = 0, X2 = w, Y1 = h * k / 4, Y2 = h * k / 4, Style = GridLineStyle, StrokeThickness = 1 });
-        _doneArea = new Rectangle { Height = h, Width = w * _shownProgress, Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(28, accent.R, accent.G, accent.B)) };
-        _areaFigure = new PathFigure { IsClosed = true };
+        static SolidColorBrush Solid(int light, int dark) => new(Shade(light, dark));
+        _graphFrame.BorderBrush = Solid(0xBCBCBC, 0x5C5C5C);
+        var inner = (Border)_graphFrame.Child;
+        inner.BorderBrush = Solid(0xE6E6E6, 0x333333);
+        inner.Background = Solid(0xFFFFFF, 0x1F1F1F);
+
+        Canvas GridLines(Brush brush)
+        {
+            var lines = new Canvas();
+            // On half pixels, so each line is exactly one pixel.
+            for (var k = 1; k < 10; k++)
+            {
+                var x = Math.Floor(w * k / 10) + 0.5;
+                lines.Children.Add(new Line { X1 = x, X2 = x, Y1 = 0, Y2 = h, Stroke = brush, StrokeThickness = 1 });
+            }
+            for (var k = 1; k < 5; k++)
+            {
+                var y = Math.Floor(h * k / 5) + 0.5;
+                lines.Children.Add(new Line { X1 = 0, X2 = w, Y1 = y, Y2 = y, Stroke = brush, StrokeThickness = 1 });
+            }
+            return lines;
+        }
+
+        _graph.Children.Add(GridLines(Solid(0xE6E6E6, 0x2E2E2E)));
+        _doneArea = new Rectangle { Height = h, Width = w * _shownProgress, Fill = Solid(0xA7E591, 0x1D4A25) };
         _graph.Children.Add(_doneArea);
+        var doneGrid = GridLines(Solid(0x8EDD7B, 0x2A6335));
+        doneGrid.Clip = _doneGridClip = new RectangleGeometry();
+        _graph.Children.Add(doneGrid);
+        _areaFigure = new PathFigure { IsClosed = true };
         _graph.Children.Add(new Microsoft.UI.Xaml.Shapes.Path
         {
             Data = new PathGeometry { Figures = { _areaFigure } },
-            Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(90, accent.R, accent.G, accent.B)),
+            Fill = ProgressGreen,
         });
-        _line = new Polyline { Stroke = new SolidColorBrush(accent), StrokeThickness = 1.5, StrokeLineJoin = PenLineJoin.Round };
-        _graph.Children.Add(_line);
-        _speedLine = new Line { X1 = 0, X2 = w, Style = SpeedLineStyle, StrokeThickness = 1, Opacity = 0, };
+        _speedLine = new Line { X1 = 0, X2 = w, Stroke = Solid(0x000000, 0xFFFFFF), StrokeThickness = 1, Opacity = 0 };
         _graph.Children.Add(_speedLine);
         Replot();
         Animate(0);
@@ -411,7 +545,7 @@ public sealed partial class DownloadWindow : Window
     // The graph draws on the display's frame clock (60 frames a second on most screens).
     private void StartAnimation()
     {
-        if (_animating) return;
+        if (_animating || !_expanded) return;
         _animating = true;
         _lastFrame = TimeSpan.Zero;
         CompositionTarget.Rendering += OnFrame;
@@ -436,23 +570,26 @@ public sealed partial class DownloadWindow : Window
     /// <summary>Plots every sample again, after the size or the speed scale changed.</summary>
     private void Replot()
     {
-        if (_areaFigure is null || _line is null) return;
-        double w = _graphFrame.ActualWidth - 2, h = _graphFrame.ActualHeight - 2;
+        if (_areaFigure is null) return;
+        var (w, h) = PlotSize;
         _areaFigure.Segments.Clear();
-        _line.Points.Clear();
         _areaClose = null;
         if (_samples.Count == 0) return;
-        _top = Math.Max(_top, _samples.Max(x => x.Speed) * 1.3);
-        _areaFigure.StartPoint = new Point(_samples[0].At * w, h);
+        _top = Math.Max(_top, _samples.Max(x => x.Speed) * Headroom);
+        // From the left edge, at the first speed known.
+        _areaFigure.StartPoint = new Point(0, h);
+        _areaFigure.Segments.Add(new LineSegment { Point = PointOf((0, _samples[0].Speed), w, h) });
         foreach (var sample in _samples)
         {
             var pt = PointOf(sample, w, h);
             _areaFigure.Segments.Add(new LineSegment { Point = pt });
-            _line.Points.Add(pt);
         }
         _areaClose = new LineSegment { Point = new Point(_samples[^1].At * w, h) };
         _areaFigure.Segments.Add(_areaClose);
     }
+
+    /// <summary>The scale's top against the highest speed: a steady download runs half way up, as in the copy dialog.</summary>
+    private const double Headroom = 2;
 
     private Point PointOf((double At, double Speed) sample, double w, double h) =>
         new(sample.At * w, h - (_top > 0 ? sample.Speed / _top * h : 0));
@@ -460,8 +597,8 @@ public sealed partial class DownloadWindow : Window
     /// <summary>One frame: ease toward the latest numbers and grow the line by whole pixels.</summary>
     private void Animate(double dt)
     {
-        double w = _graphFrame.ActualWidth - 2, h = _graphFrame.ActualHeight - 2;
-        if (w <= 0 || h <= 0 || _doneArea is null || _areaFigure is null || _line is null || _speedLine is null) return;
+        var (w, h) = PlotSize;
+        if (w <= 0 || h <= 0 || _doneArea is null || _areaFigure is null || _speedLine is null || _doneGridClip is null) return;
         _frame++;
 
         // Without a known size, the graph creeps forward while bytes arrive.
@@ -479,7 +616,7 @@ public sealed partial class DownloadWindow : Window
             if (_shownSpeed * 1.1 > _top || _samples.Count == 1)
             {
                 // A new peak: widen the scale with headroom and replot.
-                _top = _shownSpeed * 1.4;
+                _top = _shownSpeed * Headroom;
                 Replot();
             }
             else
@@ -490,16 +627,18 @@ public sealed partial class DownloadWindow : Window
                 _areaFigure.Segments.Add(new LineSegment { Point = pt });
                 _areaClose = new LineSegment { Point = new Point(pt.X, h) };
                 _areaFigure.Segments.Add(_areaClose);
-                _line.Points.Add(pt);
             }
         }
 
         _doneArea.Width = Math.Max(0, w * _shownProgress);
+        _doneGridClip.Rect = new Rect(0, 0, _doneArea.Width, h);
         if (_shownSpeed > 1 && _top > 0)
         {
             var y = h - Math.Min(1, _shownSpeed / _top) * h;
-            _speedLine.Y1 = _speedLine.Y2 = y;
-            _speedLine.Opacity = 0.6;
+            _speedLine.Y1 = _speedLine.Y2 = Math.Floor(y) + 0.5;
+            _speedLine.Opacity = 1;
+            // The speed stands on its line, inside the graph.
+            _speedLabelAt.Y = Math.Max(0, Math.Floor(y) - _speedLabel.ActualHeight - 1);
         }
         else
         {
@@ -516,6 +655,15 @@ public sealed partial class DownloadWindow : Window
 
     // ----- more details -----
 
+    /// <summary>Gives the window its width at this scale; FitHeight then sets the height. False if it had it already.</summary>
+    private bool SetScale(double scale)
+    {
+        if (scale <= 0 || Math.Abs(scale - _scale) < 0.001) return false;
+        _scale = scale;
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(WindowScale.Pixels(WindowWidth, scale), WindowScale.Pixels(400, scale)));
+        return true;
+    }
+
     /// <summary>Makes the window exactly as tall as its content.</summary>
     private void FitHeight()
     {
@@ -528,28 +676,55 @@ public sealed partial class DownloadWindow : Window
             AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(AppWindow.ClientSize.Width, height));
     }
 
+    /// <summary>The bar alone; or the graph and facts, and the chunks once opened (a video or a torrent comes in no chunks to show).</summary>
+    private void ShowSections()
+    {
+        var chunks = _item.Kind == "http";
+        _bar.Visibility = _expanded ? Visibility.Collapsed : Visibility.Visible;
+        _graphSection.Visibility = _facts.Visibility = _expanded ? Visibility.Visible : Visibility.Collapsed;
+        _chunksCard.Visibility = _expanded && chunks ? Visibility.Visible : Visibility.Collapsed;
+        _details.Visibility = _chunksOpen ? Visibility.Visible : Visibility.Collapsed;
+        _detailsChevron.Glyph = Chevron(_expanded);
+        _detailsLabel.Text = _expanded ? "Fewer details" : "More details";
+        AutomationProperties(_detailsToggle, _detailsLabel.Text);
+        _chunksChevron.Glyph = Chevron(_chunksOpen);
+        AutomationProperties(_chunksToggle, _chunksOpen ? "Hide chunks" : "Show chunks");
+    }
+
+    private static string Chevron(bool open) => open ? "\uE70E" : "\uE70D";
+
     private void SetExpanded(bool expanded)
     {
         _expanded = expanded;
-        _details.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-        _detailsChevron.Glyph = expanded ? "" : "";
-        _detailsLabel.Text = expanded ? "Fewer details" : "More details";
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_detailsToggle, _detailsLabel.Text);
-        FitHeight();
+        // Always one step at a time: the graph first, the chunks only when asked for.
+        SetChunksOpen(false);
         if (expanded)
         {
+            LoadHistory();
+            BuildGraph();
+            StartAnimation();
+            // Also while the card is closed: its title says how many chunks are active.
+            _chunkSpeeds.Clear();
             _ = Poll();
             _timer.Start();
         }
         else
         {
+            StopAnimation();
             _timer.Stop();
         }
     }
 
+    private void SetChunksOpen(bool open)
+    {
+        _chunksOpen = open;
+        ShowSections();
+        FitHeight();
+    }
+
     private async Task Poll()
     {
-        if (_polling || !_expanded) return;
+        if (_polling || !_expanded || _item.IsTorrent) return;
         _polling = true;
         try
         {
@@ -557,6 +732,7 @@ public sealed partial class DownloadWindow : Window
             if (reply["ok"]?.GetValue<bool>() != true) return;
             _segments = reply["segments"] as JsonArray;
             _total = reply["total"] is JsonValue t && t.TryGetValue<long>(out var n) ? n : 0;
+            MeasureChunks();
             DrawMap();
             DrawParts();
         }
@@ -587,23 +763,38 @@ public sealed partial class DownloadWindow : Window
         }
     }
 
-    /// <summary>A rounded track, filled in the accent colour for <paramref name="done"/> of done + left.</summary>
+    /// <summary>A rounded track, filled in a quiet green for <paramref name="done"/> of done + left.</summary>
     private static Grid Bar(long done, long left, double radius)
     {
         var bar = new Grid { CornerRadius = new CornerRadius(radius), Style = TrackStyle };
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, done), GridUnitType.Star) });
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, left), GridUnitType.Star) });
-        bar.Children.Add(new Border { Background = ThemeColors.Brush(() => ThemeColors.Accent, "accent"), CornerRadius = new CornerRadius(radius) });
+        bar.Children.Add(new Border { Background = ChunkGreen, CornerRadius = new CornerRadius(radius) });
         return bar;
     }
 
-    private static void SetBar(Grid bar, long done, long left)
+    /// <summary>Each chunk's speed from how far it got since the last look, evened out a little.</summary>
+    private void MeasureChunks()
     {
-        bar.ColumnDefinitions[0].Width = new GridLength(Math.Max(0, done), GridUnitType.Star);
-        bar.ColumnDefinitions[1].Width = new GridLength(Math.Max(0, left), GridUnitType.Star);
+        var now = Environment.TickCount64;
+        var seconds = (now - _chunkSpeedsAt) / 1000.0;
+        _chunkSpeedsAt = now;
+        var next = new Dictionary<long, (long, double)>();
+        foreach (var s in _segments?.OfType<JsonObject>() ?? [])
+        {
+            long start = s["start"]!.GetValue<long>(), cursor = s["cursor"]!.GetValue<long>();
+            var speed = -1.0;   // not known until the second look
+            if (_chunkSpeeds.TryGetValue(start, out var last) && seconds > 0)
+            {
+                speed = Math.Max(0, cursor - last.Cursor) / seconds;
+                if (last.Speed >= 0) speed = (speed + last.Speed) / 2;
+            }
+            next[start] = (cursor, speed);
+        }
+        _chunkSpeeds = next;
     }
 
-    /// <summary>One compact line per connection: its number, a slim bar, and how much has arrived.</summary>
+    /// <summary>One table row per chunk: its number, how much of it has arrived, the percentage, and its speed.</summary>
     private void DrawParts()
     {
         var segs = _segments?.OfType<JsonObject>().OrderBy(s => s["start"]!.GetValue<long>()).ToList() ?? [];
@@ -627,13 +818,13 @@ public sealed partial class DownloadWindow : Window
                 _parts.Children.Insert(k, PartRow());
             }
             var row = (Grid)_parts.Children[k];
-            // Its number while it runs, a tick once its part is in.
-            ((TextBlock)row.Children[0]).Text = done ? "✓" : $"{k + 1}";
-            SetBar((Grid)row.Children[1], cursor - start, end - cursor);
-            ((TextBlock)row.Children[2]).Text = done
-                ? Format.Bytes(size)
-                : $"{Format.Bytes(cursor - start)} / {Format.Bytes(size)}";
-            ToolTipService.SetToolTip(row, $"Connection {k + 1}: {(cursor - start) * 100.0 / size:0}%");
+            var percent = done ? 100 : (int)Math.Min(99, (cursor - start) * 100.0 / size);
+            ((TextBlock)row.Children[0]).Text = $"{k + 1}";
+            ((TextBlock)row.Children[1]).Text = $"{Format.Bytes(cursor - start)} / {Format.Bytes(size)}";
+            ((TextBlock)row.Children[2]).Text = $"{percent}%";
+            ((TextBlock)row.Children[3]).Text = done ? "Done"
+                : _item.State == "downloading" && _chunkSpeeds.TryGetValue(start, out var at) && at.Speed >= 0 ? $"{Format.Bytes((long)at.Speed)}/s"
+                : "–";
         }
         var running = segs.Count - finished;
         _connSummary.Text = running > 0 ? $"{running} active · {finished} done" : $"All {segs.Count} done";
@@ -648,25 +839,53 @@ public sealed partial class DownloadWindow : Window
         DrawParts();
     }
 
-    private static Grid PartRow()
+    private const double ColumnGap = 16, MinGap = 12;
+
+    /// <summary>How wide each column of the chunks' table must be for its longest text, at Windows' text size.</summary>
+    private readonly double[] _columns = [.. new[]
     {
-        var row = new Grid { Tag = "part", ColumnSpacing = 12 };
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(132) });
-        var badge = Text(caption: true, secondary: true);
-        badge.VerticalAlignment = VerticalAlignment.Center;
-        var bar = Bar(0, 1, radius: 2);
-        bar.Height = 4;
-        bar.VerticalAlignment = VerticalAlignment.Center;
-        var amount = Text(caption: true, secondary: true);
-        amount.HorizontalAlignment = HorizontalAlignment.Right;
-        amount.VerticalAlignment = VerticalAlignment.Center;
-        Grid.SetColumn(bar, 1);
-        Grid.SetColumn(amount, 2);
-        row.Children.Add(badge);
-        row.Children.Add(bar);
-        row.Children.Add(amount);
+        new[] { "Chunk", "32" }, ["Downloaded", "1,023.9 MB / 1,023.9 MB"], ["Percent", "100%"], ["Speed", "1,023.9 MB/s"],
+    }.Select(texts => texts.Max(WidthOf))];
+
+    private static double WidthOf(string text)
+    {
+        var probe = Text(caption: true, text: text);
+        Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(probe, FontNumeralAlignment.Tabular);
+        probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        return Math.Ceiling(probe.DesiredSize.Width);
+    }
+
+    /// <summary>
+    /// The chunk table's columns, the same in its header and every row: the number only as wide as it
+    /// needs, the room left over shared evenly between the others, the speed at the table's edge.
+    /// </summary>
+    private Grid TableRow(params TextBlock[] cells)
+    {
+        var row = new Grid();
+        GridLength[] widths = [new(_columns[0] + ColumnGap), new(_columns[1]), new(1, GridUnitType.Star), new(_columns[2]), new(1, GridUnitType.Star), new(_columns[3])];
+        foreach (var width in widths) row.ColumnDefinitions.Add(new ColumnDefinition { Width = width });
+        int[] at = [0, 1, 3, 5];
+        for (var k = 0; k < cells.Length; k++)
+        {
+            // Digits of one width, so nothing shifts as the numbers change.
+            Microsoft.UI.Xaml.Documents.Typography.SetNumeralAlignment(cells[k], FontNumeralAlignment.Tabular);
+            Grid.SetColumn(cells[k], at[k]);
+            row.Children.Add(cells[k]);
+        }
+        cells[^1].HorizontalAlignment = HorizontalAlignment.Right;
+        return row;
+    }
+
+    private Border TableHeader()
+    {
+        var header = TableRow([.. new[] { "Chunk", "Downloaded", "Percent", "Speed" }.Select(t => Text(caption: true, secondary: true, text: t))]);
+        return new Border { Child = header, Padding = new Thickness(12, 7, 16, 7), BorderThickness = new Thickness(0, 0, 0, 1), Style = DividerStyle };
+    }
+
+    private Grid PartRow()
+    {
+        var row = TableRow(Text(caption: true, secondary: true), Text(caption: true), Text(caption: true), Text(caption: true));
+        row.Tag = "part";
         return row;
     }
 

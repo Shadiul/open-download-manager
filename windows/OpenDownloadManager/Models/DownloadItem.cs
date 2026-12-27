@@ -31,6 +31,34 @@ public sealed partial class DownloadItem : ObservableObject
     /// <summary>This download's own speed limit in bytes per second; 0 for none.</summary>
     [ObservableProperty] public partial long SpeedLimit { get; set; }
     [ObservableProperty] public partial bool AwaitingConfirmation { get; set; }
+
+    // ----- torrents -----
+
+    public string? InfoHash { get; private set; }
+    /// <summary>How many of the torrent's files were chosen.</summary>
+    public int FileCount { get; private set; }
+    /// <summary>The download is a folder of files rather than one file.</summary>
+    public bool IsFolder { get; private set; }
+    public long Uploaded { get; private set; }
+    public long UploadSpeed { get; private set; }
+    /// <summary>The user wants this finished torrent shared.</summary>
+    public bool Share { get; private set; }
+    /// <summary>It is being shared right now; not on a metered connection, for instance.</summary>
+    public bool Sharing { get; private set; }
+
+    public bool IsTorrent => Kind == "torrent";
+    /// <summary>A finished torrent, which can be shared or not.</summary>
+    public bool CanShare => IsTorrent && IsCompleted;
+    public string ShareText => Share ? "Stop sharing" : "Start sharing";
+    /// <summary>Only for a download that has an address a browser can renew.</summary>
+    public bool CanRefreshAddress => !IsTorrent;
+
+    /// <summary>"Sharing", "Sharing paused" on a metered connection, what stopped it, or null.</summary>
+    private string? SharingState => !CanShare ? null
+        : Share ? !Sharing && Network.IsMetered ? "Sharing paused" : "Sharing"
+        // The engine stops sharing a torrent whose files are gone, and says so in the error.
+        : string.IsNullOrEmpty(Error) ? null : Shell.Exists(FilePath) ? "Not shared" : "File not found";
+
     /// <summary>Checked in the list, for actions on several downloads at once.</summary>
     [ObservableProperty] public partial bool IsChecked { get; set; }
     /// <summary>The file's thumbnail or its type's icon, loaded in the background.</summary>
@@ -46,7 +74,7 @@ public sealed partial class DownloadItem : ObservableObject
         var key = $"{FileName}|{FilePath}|{IsCompleted}";
         if (key == _iconFor || string.IsNullOrEmpty(FileName)) return;
         _iconFor = key;
-        var icon = await Services.FileIcons.ForAsync(FileName, IsCompleted ? FilePath : null);
+        var icon = await Services.FileIcons.ForAsync(FileName, IsCompleted ? FilePath : null, folder: IsFolder);
         if (_iconFor == key && icon is not null) Icon = icon;
     }
 
@@ -81,6 +109,24 @@ public sealed partial class DownloadItem : ObservableObject
         FinishedAt = Long(j, "finishedAt") ?? 0;
         SpeedLimit = Long(j, "speedLimit") ?? 0;
         AwaitingConfirmation = j["awaitingConfirmation"]?.GetValue<bool>() ?? false;
+        InfoHash = Str(j, "infoHash");
+        FileCount = (int)(Long(j, "fileCount") ?? 0);
+        IsFolder = j["isFolder"]?.GetValue<bool>() ?? false;
+        Uploaded = Long(j, "uploaded") ?? 0;
+        UploadSpeed = Long(j, "uploadSpeed") ?? 0;
+        Share = j["share"]?.GetValue<bool>() ?? false;
+        Sharing = j["sharing"]?.GetValue<bool>() ?? false;
+        Refresh();
+        LoadIcon();
+    }
+
+    /// <summary>Tells the list that everything worked out from the fields above may have changed.</summary>
+    public void Refresh()
+    {
+        OnPropertyChanged(nameof(IsTorrent));
+        OnPropertyChanged(nameof(CanShare));
+        OnPropertyChanged(nameof(ShareText));
+        OnPropertyChanged(nameof(CanRefreshAddress));
 
         OnPropertyChanged(nameof(DisplayName));
         OnPropertyChanged(nameof(Progress));
@@ -116,7 +162,6 @@ public sealed partial class DownloadItem : ObservableObject
         OnPropertyChanged(nameof(FillOpacity));
         OnPropertyChanged(nameof(FillBrush));
         OnPropertyChanged(nameof(IsShimmering));
-        LoadIcon();
     }
 
     // ----- the one progress-and-status column -----
@@ -136,7 +181,7 @@ public sealed partial class DownloadItem : ObservableObject
 
     /// <summary>How far across the row the fill reaches (only X is used).</summary>
     public System.Numerics.Vector3 FillScale => new(
-        (float)(IsCompleted || State == "finishing" ? 1 : BarVisible ? (TotalSize is > 0 ? Math.Max(0.004, Progress / 100) : 1) : IsFailed && Downloaded > 0 && TotalSize is > 0 ? Progress / 100 : 0), 1, 1);
+        (float)(IsCompleted || State == "finishing" ? 1 : BarVisible ? (TotalSize is > 0 ? Progress / 100 : 1) : IsFailed && Downloaded > 0 && TotalSize is > 0 ? Progress / 100 : 0), 1, 1);
 
     /// <summary>Faint without a known size; fades out once done.</summary>
     public double FillOpacity => IsCompleted ? 0 : BarVisible ? (TotalSize is > 0 ? 1 : 0.55) : IsFailed ? 1 : 0;
@@ -168,7 +213,7 @@ public sealed partial class DownloadItem : ObservableObject
 
     public string StateText => State switch
     {
-        "completed" => "Done",
+        "completed" => SharingState ?? "Done",
         "failed" => LinkExpired ? "Link expired" : "Failed",
         "queued" => "Queued",
         "paused" when AwaitingConfirmation => "Waiting for you",
@@ -178,6 +223,8 @@ public sealed partial class DownloadItem : ObservableObject
 
     public string StateGlyph => State switch
     {
+        "completed" when Share => "\uE898",
+        "completed" when SharingState is not null => "\uE7BA",
         "completed" => "\uE73E",
         "failed" => "\uEA39",
         "queued" => "\uE823",
@@ -193,7 +240,9 @@ public sealed partial class DownloadItem : ObservableObject
     /// <summary>Red for failed, green for done, the accent while downloading, grey otherwise.</summary>
     public Brush? StatusBrush => State switch
     {
+        "failed" when Downloaded > 0 && Views.RowFill.PlainStateText => ThemeColors.Brush(() => ThemeColors.Text, "text"),
         "failed" => ThemeColors.Brush(() => ThemeColors.Critical, "critical"),
+        "completed" when !Share && SharingState is not null => ThemeColors.Brush(() => ThemeColors.Caution, "caution"),
         "completed" => ThemeColors.Brush(() => ThemeColors.Success, "success"),
         "downloading" or "connecting" or "finishing" => ThemeColors.Brush(() => ThemeColors.AccentText, "accentText"),
         _ => ThemeColors.Brush(() => ThemeColors.SecondaryText, "secondary"),
@@ -206,7 +255,16 @@ public sealed partial class DownloadItem : ObservableObject
         ? IsCompleted || Downloaded <= 0 ? Format.Bytes(TotalSize.Value) : $"{Format.Bytes(Downloaded)} / {Format.Bytes(TotalSize.Value)}"
         : Downloaded > 0 ? Format.Bytes(Downloaded) : "";
 
-    public string SpeedText => State == "downloading" && Speed > 0 ? Format.Speed(Speed) : "";
+    public string SpeedText => State == "downloading" && Speed > 0 ? Format.Speed(Speed)
+        : Sharing && UploadSpeed > 0 ? UploadText : "";
+
+    /// <summary>"↑ 300 KB/s".</summary>
+    public string UploadText => $"\u2191 {Format.Speed(UploadSpeed)}";
+
+    /// <summary>"8 connections", or for a torrent "8 people".</summary>
+    private string ConnectionsText => !IsTorrent ? $"{Connections} connections" : PeersText;
+
+    public string PeersText => Connections == 1 ? "1 person" : $"{Connections} people";
 
     public string TimeLeftText => State == "downloading" && Speed > 0 && TotalSize is > 0
         ? Format.Duration((TotalSize.Value - Downloaded) / (double)Speed) : "";
@@ -215,12 +273,12 @@ public sealed partial class DownloadItem : ObservableObject
     {
         "queued" => "Queued",
         "connecting" => "Connecting",
-        "downloading" => Connections > 1 ? $"{Connections} connections" : "Downloading",
+        "downloading" => Connections > 1 ? ConnectionsText : "Downloading",
         "waitingToRetry" => "Retrying",
         "finishing" => "Finishing",
         "paused" when AwaitingConfirmation => "Waiting for you",
         "paused" => "Paused",
-        "completed" => "Done",
+        "completed" => SharingState ?? "Done",
         "failed" => LinkExpired ? "Link expired" : "Failed",
         _ => State,
     };
@@ -254,7 +312,7 @@ public sealed partial class DownloadItem : ObservableObject
     public bool CanResume => State is "paused" or "failed";
 
     /// <summary>Finished or failed: it can be fetched again from the start.</summary>
-    public bool CanRedownload => State is "completed" or "failed";
+    public bool CanRedownload => State is "completed" or "failed" && !Share;
 
     /// <summary>A video shows its title until the file name is known.</summary>
     public string DisplayName =>
@@ -266,8 +324,11 @@ public sealed partial class DownloadItem : ObservableObject
     public bool ShowProgress => !IsCompleted;
     public string PercentText => TotalSize is > 0 && !IsCompleted ? $"{Progress:0}%" : "";
 
-    public string Category => Kind == "video" ? "Video" : Categories.Of(FileName);
-    public string Glyph => Categories.Glyph(Category);
+    // A folder's category is its largest file's, which is also the name of the folder it was put in.
+    public string Category => Kind == "video" ? "Video"
+        : !IsFolder ? Categories.Of(FileName)
+        : Categories.All.FirstOrDefault(c => c.Equals(Path.GetFileName(SaveDir.TrimEnd('\\')), StringComparison.OrdinalIgnoreCase)) ?? "Other";
+    public string Glyph => IsFolder ? "\uE8B7" : Categories.Glyph(Category);
 
     /// <summary>"12.3 MB of 100 MB · 2.1 MB/s · 1 min left", or the state.</summary>
     public string Detail
@@ -282,12 +343,14 @@ public sealed partial class DownloadItem : ObservableObject
                 "queued" => "Queued",
                 "connecting" => "Connecting…",
                 "downloading" => Speed > 0
-                    ? $"{Format.Speed(Speed)}{Eta()}{(Connections > 1 ? $" · {Connections} connections" : "")}"
+                    ? $"{Format.Speed(Speed)}{Eta()}{(Connections > 1 ? $" · {ConnectionsText}" : "")}"
                     : "Downloading",
                 "waitingToRetry" => "Connection lost, retrying…",
                 "finishing" => Kind == "video" ? "Putting the video together…" : "Saving the file…",
                 "paused" when AwaitingConfirmation => "Waiting for you to confirm",
                 "paused" => Resumable || Downloaded == 0 ? "Paused" : "Paused (will restart: server cannot resume)",
+                "completed" when !Share && SharingState is not null => Error!,
+                "completed" when Share => $"{SharingState}{(UploadSpeed > 0 ? $" · {UploadText}" : "")} · {Format.Bytes(Uploaded)} uploaded",
                 "completed" => "Done",
                 "failed" => LinkExpired ? "Link expired — use Refresh address" : $"Failed: {Error}",
                 _ => State,
@@ -354,6 +417,29 @@ public static class Format
         if (seconds < 3600) return $"{Math.Ceiling(seconds / 60):0} min";
         var h = Math.Floor(seconds / 3600);
         return $"{h:0} h {Math.Ceiling((seconds - h * 3600) / 60):0} min";
+    }
+}
+
+/// <summary>Torrents, as links or files.</summary>
+public static class Torrents
+{
+    public static bool IsMagnet(string text) => text.TrimStart().StartsWith("magnet:?", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>A magnet link, or an address that ends in .torrent.</summary>
+    public static bool IsLink(string text) => IsMagnet(text)
+        || Uri.TryCreate(text.Trim(), UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https"
+            && uri.AbsolutePath.EndsWith(".torrent", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>The name a magnet link gives, or the file's in an address or path; empty when there is none.</summary>
+    public static string NameIn(string source)
+    {
+        if (!IsMagnet(source))
+        {
+            var path = Uri.TryCreate(source, UriKind.Absolute, out var uri) ? Uri.UnescapeDataString(uri.AbsolutePath) : source;
+            return Path.GetFileNameWithoutExtension(path);
+        }
+        var name = source[(source.IndexOf('?') + 1)..].Split('&').FirstOrDefault(p => p.StartsWith("dn=", StringComparison.OrdinalIgnoreCase));
+        return name is null ? "" : Uri.UnescapeDataString(name[3..].Replace('+', ' '));
     }
 }
 

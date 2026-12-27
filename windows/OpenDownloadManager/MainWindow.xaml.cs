@@ -43,15 +43,11 @@ public sealed partial class MainWindow : Window
         if (AppPaths.IsDev) Title = AppTitle.Text = AppPaths.AppName;
         // The title bar shows the icon chosen in Settings (the window's own icon follows in ViewSettings).
         ShowLogo();
-        AppLogo.Loaded += (_, _) => { ShowLogo(); AppLogo.XamlRoot.Changed += (_, _) => ShowLogo(); };
+        AppLogo.Loaded += (_, _) => { ShowLogo(); AppLogo.XamlRoot.Changed += (_, _) => { ShowLogo(); SetMinimumSize(); }; };
         ViewSettings.Current.PropertyChanged += OnAppIconChanged;
         Closed += (_, _) => ViewSettings.Current.PropertyChanged -= OnAppIconChanged;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1100, 700));
-        if (AppWindow.Presenter is OverlappedPresenter p)
-        {
-            p.PreferredMinimumWidth = 720;
-            p.PreferredMinimumHeight = 460;
-        }
+        SetStartSize();
+        SetMinimumSize();
 
         ViewModel.PropertyChanged += (_, e) =>
         {
@@ -64,6 +60,32 @@ public sealed partial class MainWindow : Window
         ViewSettings.Current.Track(this);
         Appearance.Track(this);
         ShowSortArrows();
+    }
+
+    /// <summary>1100 x 700 view pixels at the display's scale, or what fits on the screen, all of it in view.</summary>
+    private void SetStartSize()
+    {
+        var scale = WindowScale.Of(this);
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Primary).WorkArea;
+        var width = Math.Min(WindowScale.Pixels(1100, scale), area.Width);
+        var height = Math.Min(WindowScale.Pixels(700, scale), area.Height);
+        AppWindow.Resize(new Windows.Graphics.SizeInt32(width, height));
+        var at = AppWindow.Position;
+        var x = Math.Clamp(at.X, area.X, area.X + area.Width - width);
+        var y = Math.Clamp(at.Y, area.Y, area.Y + area.Height - height);
+        if (x != at.X || y != at.Y) AppWindow.Move(new Windows.Graphics.PointInt32(x, y));
+    }
+
+    private double _minimumScale;
+
+    /// <summary>The smallest size the list still works at, 720 x 460 view pixels, at the display's scale.</summary>
+    private void SetMinimumSize()
+    {
+        var scale = WindowScale.Of(this);
+        if (scale == _minimumScale || AppWindow.Presenter is not OverlappedPresenter p) return;
+        _minimumScale = scale;
+        p.PreferredMinimumWidth = WindowScale.Pixels(720, scale);
+        p.PreferredMinimumHeight = WindowScale.Pixels(460, scale);
     }
 
     // The chosen icon, full colour without its tile, sharp at the window's scale (as in the tool windows).
@@ -142,19 +164,9 @@ public sealed partial class MainWindow : Window
         ShowDensity();
     }
 
-    /// <summary>Each density as rows in a 16 px square.</summary>
-    private static readonly Dictionary<string, string> DensityShapes = new()
-    {
-        ["compact"] = "M2,2.25H14V3.75H2Z M2,6.25H14V7.75H2Z M2,10.25H14V11.75H2Z M2,14.25H14V15.75H2Z",
-        ["standard"] = "M2,2.5H14V4.25H2Z M2,7.25H14V9H2Z M2,12H14V13.75H2Z",
-        ["comfortable"] = "M2,2.5H14V6.5H2Z M2,9.5H14V13.5H2Z",
-    };
-
     private void ShowDensity()
     {
         var current = ViewSettings.Current.Density;
-        DensityIcon.Data = (Microsoft.UI.Xaml.Media.Geometry)Microsoft.UI.Xaml.Markup.XamlBindingHelper.ConvertValue(
-            typeof(Microsoft.UI.Xaml.Media.Geometry), DensityShapes.GetValueOrDefault(current, DensityShapes["standard"]));
         var next = Densities[(Array.IndexOf(Densities, current) + 1) % Densities.Length];
         static string Name(string d) => char.ToUpperInvariant(d[0]) + d[1..];
         ToolTipService.SetToolTip(DensityButton, $"Rows: {Name(current)}. Click for {Name(next)}.");
@@ -381,6 +393,7 @@ public sealed partial class MainWindow : Window
             var content = Clipboard.GetContent();
             if (!content.Contains(StandardDataFormats.Text)) return null;
             var text = (await content.GetTextAsync()).Trim();
+            if (Torrents.IsMagnet(text)) return text;
             return Uri.TryCreate(text, UriKind.Absolute, out var u) && (u.Scheme == "http" || u.Scheme == "https") ? text : null;
         }
         catch
@@ -439,7 +452,8 @@ public sealed partial class MainWindow : Window
                 TextWrapping = TextWrapping.Wrap,
                 Text = finished == 0
                     ? $"{what} will be removed from the list and the part already downloaded deleted."
-                    : $"Remove {what} from the list only, or also delete the downloaded file{(finished == 1 ? "" : "s")} from your computer? Unfinished parts are deleted either way.",
+                    : $"Remove {what} from the list only, or also delete the downloaded file{(finished == 1 ? "" : "s")} from your computer? Unfinished parts are deleted either way."
+                        + (items.Any(i => i.Share) ? " Sharing stops too." : ""),
             },
             PrimaryButtonText = "Remove from list",
             SecondaryButtonText = finished > 0 ? "Delete files too" : "",
@@ -497,6 +511,11 @@ public sealed partial class MainWindow : Window
         if (ItemOf(sender) is not { } item) return;
         await Call(new { type = "redownload", id = item.Id });
         if (ViewModel.AppSettings.ShowProgressWindow) App.Current?.ShowProgressWindow(item);
+    }
+
+    private async void OnShareClick(object sender, RoutedEventArgs e)
+    {
+        if (ItemOf(sender) is { } item) await Call(new { type = "setSharing", id = item.Id, on = !item.Share });
     }
 
     private async void OnItemPauseResumeClick(object sender, RoutedEventArgs e)
@@ -608,8 +627,9 @@ public sealed partial class MainWindow : Window
         if (ItemOf(sender) is not { } item) return;
         var dialog = new ContentDialog
         {
-            Title = "Delete the file?",
-            Content = $"\"{item.DisplayName}\" will be deleted from your computer, not only removed from the list.",
+            Title = item.IsFolder ? "Delete the files?" : "Delete the file?",
+            Content = $"\"{item.DisplayName}\" will be deleted from your computer, not only removed from the list."
+                + (item.Share ? " Sharing stops too." : ""),
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,

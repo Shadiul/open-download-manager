@@ -27,11 +27,11 @@ public sealed partial class ViewSettings : ObservableObject
     [ObservableProperty] public partial string Backdrop { get; set; } = "mica";
     /// <summary>Progress across the row: bar, underline or none (RowFill).</summary>
     [ObservableProperty] public partial string RowProgress { get; set; } = "bar";
-    /// <summary>The row's look: dots, solid, glass or stripes.</summary>
+    /// <summary>The row's look: dots, solid, glass (shown as Acrylic) or stripes.</summary>
     [ObservableProperty] public partial string RowLook { get; set; } = "dots";
     /// <summary>Progress in the Progress column: ring, bar or text (ProgressCell).</summary>
     [ObservableProperty] public partial string ColumnProgress { get; set; } = "text";
-    /// <summary>The column's look: dots, solid, glass or stripes.</summary>
+    /// <summary>The column's look: dots, solid, glass (shown as Acrylic) or stripes.</summary>
     [ObservableProperty] public partial string ColumnLook { get; set; } = "solid";
     [ObservableProperty] public partial string Animation { get; set; } = "calm";
     [ObservableProperty] public partial string FillStrength { get; set; } = "normal";

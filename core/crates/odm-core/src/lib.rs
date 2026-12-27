@@ -31,6 +31,8 @@ pub mod naming;
 #[cfg(feature = "runtime")]
 pub mod store;
 #[cfg(feature = "runtime")]
+pub mod torrent;
+#[cfg(feature = "runtime")]
 pub mod video;
 
 /// The core's version, reported to the extension in ping replies.

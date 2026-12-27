@@ -49,6 +49,16 @@ impl RateLimiter {
         }
     }
 
+    /// Counts bytes that arrived without asking (torrents), so everything else waits for them.
+    pub fn charge(&self, n: u64) {
+        let rate = self.rate() as f64;
+        if rate > 0.0 {
+            let mut b = lock(&self.bucket);
+            // Never more than a second behind, or the other downloads would stop altogether.
+            b.tokens = (b.tokens - n as f64).max(-rate);
+        }
+    }
+
     /// Takes `n` tokens if the bucket is not in debt, else returns how long to wait.
     fn try_take(&self, n: u64, now: Instant) -> Option<Duration> {
         let rate = self.rate();

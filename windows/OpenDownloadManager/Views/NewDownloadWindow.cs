@@ -1,131 +1,166 @@
 using System.Text.Json.Nodes;
-using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using OpenDownloadManager.Core;
 using OpenDownloadManager.Models;
 using OpenDownloadManager.Services;
-using Windows.Storage.Pickers;
+using Windows.System;
 
 namespace OpenDownloadManager.Views;
 
 /// <summary>
-/// The window that pops up when the browser hands over a download. The download is already
-/// running behind it: the window offers another name or folder, Download later (pause) or Cancel.
+/// The window that pops up when the browser hands over a download: the file with its
+/// name to edit (the extension stays), then where it goes, as folder chips and the path. It asks
+/// only "this file, this name, this folder?": the download already runs behind it, but the window
+/// never says so. Download confirms (a file that already finished moves to the choice), Later keeps
+/// it in the list paused, Cancel removes it.
 /// </summary>
-public sealed class NewDownloadWindow : Window
+public sealed class NewDownloadWindow : ToolWindow
 {
     private readonly CoreClient _core;
     private readonly DownloadItem _item;
-    private readonly TextBox _name;
-    private readonly TextBox _folder;
-    private readonly CheckBox _dontAsk = new() { Content = "Don't ask again: start browser downloads right away" };
-    private readonly TextBlock _error = new() { Foreground = new SolidColorBrush(Colors.IndianRed), TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
-    private readonly string _originalName;
-    private readonly string _defaultFolder;
-    private readonly string _baseFolder;
-    private string _lastName;
-    private readonly TextBlock _size = new() { Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"] };
-    private readonly TextBlock _progress = new() { Style = ThemedStyles.Text(caption: true, secondary: true) };
-    private string _originalNameShown = "";
-    private bool _decided;
-    private Button _start = null!, _later = null!;
+    private readonly bool _video;
 
-    public NewDownloadWindow(CoreClient core, DownloadItem item)
+    private readonly TextBox _name;
+    private readonly Border _extChip;
+    private readonly TextBlock _extText;
+    private readonly TextBlock _meta;
+    private readonly Image _icon = new() { Width = 48, Height = 48, Stretch = Stretch.Uniform };
+    private readonly FontIcon _glyph = new() { FontSize = 32 };
+    private readonly Grid _head;
+    private readonly FolderChoice _where;
+    private readonly InfoBar _error = new() { Severity = InfoBarSeverity.Error, IsClosable = false, IsOpen = false, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 12, 0, 0) };
+    private readonly CheckBox _dontAsk;
+
+    /// <summary>The extension shown as a locked chip; empty for videos and names without one.</summary>
+    private string _ext = "";
+    /// <summary>The name as the download had it when last shown; a different name is the user's.</summary>
+    private string _shownName;
+    private string _iconExt = "\0";
+    private bool _decided;
+
+    public NewDownloadWindow(CoreClient core, DownloadItem item) : base("New download", 600)
     {
         _core = core;
         _item = item;
-        Title = "New download";
-        SystemBackdrop = Appearance.Backdrop();
+        _video = item.Kind == "video";
+        var categoryFolders = ((core.Call(new { type = "getSettings" })["settings"] as JsonObject)?["categoryFolders"]?.GetValue<bool>() ?? true);
+        _shownName = _video ? item.Title ?? item.FileName : item.FileName;
+        // The choice starts from the main folder. The download's folder gains its category once it
+        // settles (or after a restart, when the window shows again), so that part comes off.
+        var folder = item.SaveDir.TrimEnd('\\');
+        var baseFolder = categoryFolders && Path.GetFileName(folder) is { Length: > 0 } leaf
+            && string.Equals(leaf, CategoryOf(_shownName), StringComparison.OrdinalIgnoreCase)
+            && Path.GetDirectoryName(folder) is { Length: > 0 } parent ? parent : item.SaveDir;
 
-        var video = item.Kind == "video";
-        _originalName = video ? item.Title ?? item.FileName : item.FileName;
-        // The download's folder changes once it settles its category; the choice starts from the base.
-        _baseFolder = item.SaveDir;
-        _lastName = _originalName;
-        _defaultFolder = DefaultFolder(core, item, _baseFolder);
-
-        _name = new TextBox { Header = video ? "Name" : "File name", Text = _originalName };
-        _folder = new TextBox { Header = "Save to", Text = _defaultFolder };
-        _name.TextChanged += (_, _) =>
+        // ----- the file: icon, name (extension locked beside it), category · size · site -----
+        _name = new TextBox
         {
-            // The category folder follows the name until the user picks a folder.
-            if (!video && _folder.Text == _defaultFolderFor(_lastName))
-                _folder.Text = _defaultFolderFor(_name.Text);
-            _lastName = _name.Text;
-        };
-
-        var browse = new Button { Content = "Browse…", VerticalAlignment = VerticalAlignment.Bottom };
-        browse.Click += async (_, _) => await PickFolder();
-        var folderRow = new Grid { ColumnSpacing = 8 };
-        folderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        folderRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        folderRow.Children.Add(_folder);
-        Grid.SetColumn(browse, 1);
-        folderRow.Children.Add(browse);
-
-        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14 };
-        header.Children.Add(new FontIcon { Glyph = item.Glyph, FontSize = 30 });
-        header.Children.Add(new StackPanel
-        {
+            FontSize = DialogText.TitleSize,
+            FontFamily = DialogText.Font,
+            Padding = new Thickness(6, 2, 6, 3),
+            Margin = new Thickness(-7, 0, 0, 0),
+            MinWidth = 40,
+            HorizontalAlignment = HorizontalAlignment.Left,
             VerticalAlignment = VerticalAlignment.Center,
-            Children =
+            IsSpellCheckEnabled = false,
+        };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(_name, "File name");
+        // Quiet until hovered, which shows the box, or focused: it reads as the window's title.
+        foreach (var key in new[] { "TextControlBackground", "TextControlBorderBrush" })
+            _name.Resources[key] = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _extText = DialogText.Text(caption: true, secondary: true);
+        _extText.VerticalAlignment = VerticalAlignment.Center;
+        _extChip = new Border
+        {
+            CornerRadius = new CornerRadius(4),
+            Padding = new Thickness(6, 1, 7, 2),
+            Margin = new Thickness(6, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Style = ThemedStyles.Get("Border", null, ("Background", "ControlFillColorSecondaryBrush")),
+            Child = new StackPanel
             {
-                _size,
-                new TextBlock
+                Orientation = Orientation.Horizontal,
+                Spacing = 4,
+                Children =
                 {
-                    // One line with the site; the full address (often a long signed link) is on hover.
-                    Text = Uri.TryCreate(item.Url, UriKind.Absolute, out var source) ? $"From {source.Host}" : item.Url,
-                    MaxWidth = 470,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    TextWrapping = TextWrapping.NoWrap,
-                    MaxLines = 1,
-                    Style = ThemedStyles.Text(caption: true, secondary: true),
+                    new FontIcon { Glyph = "\uE72E", FontSize = 10, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorSecondaryBrush")) },
+                    _extText,
                 },
-                _progress,
             },
-        });
-        ToolTipService.SetToolTip(header, item.Url);
+        };
+        ToolTipService.SetToolTip(_extChip, "The file type stays the same");
+        var nameRow = new Grid();
+        nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        nameRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        nameRow.Children.Add(_name);
+        Grid.SetColumn(_extChip, 1);
+        nameRow.Children.Add(_extChip);
+        _meta = DialogText.Text(caption: true, secondary: true);
+        _meta.Margin = new Thickness(0, -2, 0, 0);
+        ToolTipService.SetToolTip(_meta, item.Url);
+        var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Children = { nameRow, _meta } };
+        // The name box grows with the name, up to what leaves room for the chip.
+        void FitName() => _name.MaxWidth = Math.Max(80, names.ActualWidth + 7 - (_extChip.Visibility == Visibility.Visible ? _extChip.ActualWidth + 6 : 0));
+        names.SizeChanged += (_, _) => FitName();
+        _extChip.SizeChanged += (_, _) => FitName();
+        _glyph.Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorSecondaryBrush"));
+        _head = AskParts.Head(new Grid { Width = 48, Height = 48, Children = { _glyph, _icon } }, names);
 
-        var start = _start = new Button { Content = "Download", Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
-        var later = _later = new Button { Content = "Download later" };
-        var cancel = new Button { Content = "Cancel" };
+        // ----- where it goes -----
+        _where = new FolderChoice(this, baseFolder, categoryFolders, () => CategoryOf(FullName)) { Margin = new Thickness(0, 20, 0, 0) };
+        _where.Changed += HideError;
+        _name.TextChanged += (_, _) => HideError();
+
+        // ----- footer: the option on the left (small), the answers on the right -----
+        _dontAsk = new CheckBox { Content = "Don't ask again", FontFamily = DialogText.Font, MinWidth = 0, VerticalAlignment = VerticalAlignment.Center };
+        const string about = "Downloads from your browser start right away. You can change this in Settings, under Browsers.";
+        ToolTipService.SetToolTip(_dontAsk, about);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(_dontAsk, about);
+        var start = new Button { Content = "Download", MinWidth = 88, Style = (Style)Application.Current.Resources["AccentButtonStyle"] };
+        var later = new Button { Content = "Later", MinWidth = 72 };
+        ToolTipService.SetToolTip(later, "Keep it in the list, paused");
+        var cancel = new Button { Content = "Cancel", MinWidth = 72 };
         start.Click += async (_, _) => await Decide(startNow: true);
         later.Click += async (_, _) => await Decide(startNow: false);
         cancel.Click += async (_, _) => await CancelDownload();
-        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
-        buttons.Children.Add(start);
-        buttons.Children.Add(later);
-        buttons.Children.Add(cancel);
+        foreach (var b in new[] { start, later, cancel }) b.FontFamily = DialogText.Font;
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { start, later, cancel } };
+        var footer = new Grid { ColumnSpacing = 12 };
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footer.Children.Add(_dontAsk);
+        Grid.SetColumn(buttons, 1);
+        footer.Children.Add(buttons);
 
-        Content = new StackPanel
+        var body = new StackPanel { Padding = new Thickness(24, 12, 24, 0), Children = { _head, _where, _error } };
+        var root = new StackPanel { Children = { body, AskParts.Footer(footer) } };
+        // Enter answers Download (from anywhere but the open chip menu), Esc is Cancel.
+        root.KeyDown += async (_, e) =>
         {
-            Padding = new Thickness(24, 16, 24, 20),
-            Spacing = 14,
-            Children = { header, _name, folderRow, _dontAsk, _error, buttons },
+            if (e.Key == VirtualKey.Enter && e.OriginalSource is not Button) { e.Handled = true; await Decide(startNow: true); }
+            else if (e.Key == VirtualKey.Escape) { e.Handled = true; await CancelDownload(); }
         };
+        Content = root;
+        Ready();
 
-        AppWindow.SetIcon(AppPaths.IconPath);
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(600, 380));
-        if (Content is FrameworkElement root) root.Loaded += (_, _) => FitHeight();
-        // A dark title bar in dark mode, like the rest of the window.
-        AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
         if (AppWindow.Presenter is OverlappedPresenter p)
         {
-            p.IsResizable = false;
-            p.IsMaximizable = false;
             p.IsMinimizable = false;
             p.IsAlwaysOnTop = true;
         }
-        CenterOnScreen();
-        ViewSettings.Current.Track(this);
-        Appearance.Track(this);
-        _originalNameShown = _originalName;
+        AppWindow.TitleBar.PreferredTheme = TitleBarTheme.UseDefaultAppMode;
+
+        ShowName(_shownName);
+        _where.Folder = _where.DefaultFor(CategoryOf(_shownName));
         ShowLive();
         _item.PropertyChanged += OnItemChanged;
         Closed += (_, _) => _item.PropertyChanged -= OnItemChanged;
+        // Download has the focus at first, so Enter or Space answers; the name reads as a title until clicked.
+        start.Loaded += (_, _) => start.Focus(FocusState.Programmatic);
         // Closing the window with its X is the same as Cancel.
         AppWindow.Closing += async (_, e) =>
         {
@@ -138,82 +173,70 @@ public sealed class NewDownloadWindow : Window
     private void OnItemChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) =>
         DispatcherQueue.TryEnqueue(ShowLive);
 
-    /// <summary>The size and progress of the download running behind the window.</summary>
+    /// <summary>Puts a name in the box: the part before a usual extension, which goes in the chip.</summary>
+    private void ShowName(string name)
+    {
+        var ext = _video ? "" : Path.GetExtension(name);
+        if (ext.Length is < 2 or > 9 || !ext[1..].All(char.IsLetterOrDigit)) ext = "";
+        _ext = ext;
+        _name.Text = ext.Length > 0 ? name[..^ext.Length] : name;
+        _extText.Text = ext.TrimStart('.').ToUpperInvariant();
+        _extChip.Visibility = ext.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The name to save under: the box's text and the locked extension.</summary>
+    private string FullName => _name.Text.Trim() + _ext;
+
+    /// <summary>The facts the server gives (size, the real file name); never the transfer itself.</summary>
     private void ShowLive()
     {
-        var video = _item.Kind == "video";
-        _size.Text = "Size: " + (_item.TotalSize is > 0 ? Format.Bytes(_item.TotalSize.Value)
-            : video ? "known once the video's details arrive"
-            : "unknown until the server answers");
-        _progress.Text = _item.State switch
-        {
-            "connecting" => "Connecting…",
-            "downloading" => string.Join(" · ", new[] { $"Downloading: {_item.ProgressText}", _item.SpeedText }.Where(t => t.Length > 0)),
-            "completed" => "Downloaded. A new name or folder moves the file.",
-            "failed" => _item.Error ?? "Failed",
-            _ => "",
-        };
-        // Finished before the user answered: the main button keeps the choices and closes.
-        var done = _item.State == "completed";
-        if (_start is not null)
-        {
-            _later.Visibility = done ? Visibility.Collapsed : Visibility.Visible;
-        }
         // The server's name, once known, replaces the guess, unless the user has typed their own.
-        if (!video && _item.FileName != _originalNameShown && _name.Text == _originalNameShown)
+        if (!_video && _item.FileName.Length > 0 && _item.FileName != _shownName && FullName == _shownName)
         {
-            _originalNameShown = _item.FileName;
-            _name.Text = _item.FileName;
+            var followFolder = _where.IsDefaultFor(CategoryOf(_shownName));
+            _shownName = _item.FileName;
+            ShowName(_shownName);
+            if (followFolder) _where.Folder = _where.DefaultFor(CategoryOf(_shownName));
         }
+        var category = CategoryOf(_shownName);
+        var size = _item.TotalSize is > 0 ? Format.Bytes(_item.TotalSize.Value) : "Size unknown";
+        var host = Uri.TryCreate(_item.Url, UriKind.Absolute, out var source) ? source.Host : _item.Url;
+        _meta.Text = string.Join(" · ", new[] { category, size, host }.Where(t => t.Length > 0));
+        ShowIcon(category);
     }
 
-    /// <summary>Makes the window exactly as tall as its content, so the buttons always show.</summary>
-    private void FitHeight()
+    private async void ShowIcon(string category)
     {
-        if (Content is not FrameworkElement root || root.XamlRoot is null) return;
-        var scale = root.XamlRoot.RasterizationScale;
-        root.Measure(new Windows.Foundation.Size(AppWindow.ClientSize.Width / scale, double.PositiveInfinity));
-        var height = (int)Math.Ceiling(root.DesiredSize.Height * scale);
-        if (height > 0 && height != AppWindow.ClientSize.Height)
-            AppWindow.ResizeClient(new Windows.Graphics.SizeInt32(AppWindow.ClientSize.Width, height));
+        var ext = _video ? ".mp4" : _ext;
+        if (ext == _iconExt) return;
+        _iconExt = ext;
+        _glyph.Glyph = Categories.Glyph(category);
+        _icon.Source = null;
+        _glyph.Visibility = Visibility.Visible;
+        AskParts.AlignIcon(_head, null);
+        if (ext.Length == 0) return;
+        var image = await FileIcons.TypeIconAsync(ext, 48);
+        if (_iconExt != ext) return;
+        _icon.Source = image;
+        AskParts.AlignIcon(_head, image);
+        _glyph.Visibility = _icon.Source is null ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private string _defaultFolderFor(string name) => DefaultFolder(_core, _item, _baseFolder, name);
-
-    /// <summary>Where the file goes unless the user picks a folder: the base folder, plus its category.</summary>
-    private static string DefaultFolder(CoreClient core, DownloadItem item, string baseFolder, string? name = null)
-    {
-        if (item.Kind == "video") return baseFolder;
-        var settings = core.Call(new { type = "getSettings" })["settings"] as JsonObject;
-        var categories = settings?["categoryFolders"]?.GetValue<bool>() ?? true;
-        return categories ? Path.Combine(baseFolder, Categories.Of(name ?? item.FileName)) : baseFolder;
-    }
-
-    private void CenterOnScreen()
-    {
-        var area = DisplayArea.GetFromWindowId(AppWindow.Id, DisplayAreaFallback.Primary).WorkArea;
-        var size = AppWindow.Size;
-        AppWindow.Move(new Windows.Graphics.PointInt32(area.X + (area.Width - size.Width) / 2, area.Y + (area.Height - size.Height) / 3));
-    }
-
-    private async Task PickFolder()
-    {
-        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.Downloads };
-        picker.FileTypeFilter.Add("*");
-        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
-        var folder = await picker.PickSingleFolderAsync();
-        if (folder is not null) _folder.Text = folder.Path;
-    }
+    /// <summary>The file's category; a video page's is the folder the engine gave it (Video, or Music for audio only).</summary>
+    private string CategoryOf(string name) =>
+        !_video ? Categories.Of(name)
+        : Path.GetFileName(_item.SaveDir.TrimEnd('\\')) is "Music" ? "Music" : "Video";
 
     private async Task Decide(bool startNow)
     {
-        var name = _name.Text.Trim();
-        var folder = _folder.Text.Trim();
-        if (name.Length == 0) { ShowError("Enter a file name."); return; }
-        if (!Path.IsPathFullyQualified(folder)) { ShowError("Choose a full folder path, like C:\\Users\\you\\Downloads."); return; }
-        var nameChanged = name.Length > 0 && name != _originalNameShown;
+        if (_decided) return;
+        var name = FullName;
+        var folder = _where.Folder;
+        if (_name.Text.Trim().Length == 0) { ShowError("Enter a file name."); return; }
+        if (_where.Problem is { } problem) { _where.ShowProblem(problem); Refit(); return; }
+        var nameChanged = name != _shownName;
         // Only a folder the user changed is fixed; otherwise the category follows the server's file name.
-        var folderChanged = folder.Length > 0 && folder != _defaultFolderFor(name);
+        var folderChanged = !_where.IsDefaultFor(CategoryOf(name));
         if (nameChanged || folderChanged)
         {
             var edited = await _core.CallAsync(new
@@ -227,10 +250,12 @@ public sealed class NewDownloadWindow : Window
         }
         if (!Ok(await _core.CallAsync(new { type = "confirm", id = _item.Id, start = startNow }))) return;
         if (_dontAsk.IsChecked == true) await TurnOffAsking();
+        _where.Remember();
         Finish();
+        if (!startNow) return;
         // Finished while the question was open: show it as done. Otherwise its progress, if wanted.
         if (_item.State == "completed") App.Current?.ShowProgressWindow(_item);
-        else if (startNow && App.Current?.Settings.ShowProgressWindow == true) App.Current.ShowProgressWindow(_item);
+        else if (App.Current?.Settings.ShowProgressWindow == true) App.Current.ShowProgressWindow(_item);
     }
 
     /// <summary>
@@ -239,6 +264,7 @@ public sealed class NewDownloadWindow : Window
     /// </summary>
     private async Task CancelDownload()
     {
+        if (_decided) return;
         await _core.CallAsync(new { type = "remove", id = _item.Id, deleteFile = _item.State == "completed" });
         Finish();
     }
@@ -265,9 +291,22 @@ public sealed class NewDownloadWindow : Window
 
     private void ShowError(string message)
     {
-        _error.Text = message;
-        _error.Visibility = Visibility.Visible;
+        _error.Message = message;
+        _error.IsOpen = true;
+        _error.Visibility = Visibility.Visible;   // hidden when closed, or its margin stays
         FitHeight();
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
+    }
+
+    private void Refit() => DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
+
+    private void HideError()
+    {
+        if (_where.ShowProblem(null)) Refit();
+        if (!_error.IsOpen) return;
+        _error.IsOpen = false;
+        _error.Visibility = Visibility.Collapsed;
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, FitHeight);
     }
 
     private void Finish()
@@ -275,13 +314,4 @@ public sealed class NewDownloadWindow : Window
         _decided = true;
         Close();
     }
-
-    public void ShowOnTop()
-    {
-        Activate();
-        SetForegroundWindow(WinRT.Interop.WindowNative.GetWindowHandle(this));
-    }
-
-    [System.Runtime.InteropServices.DllImport("user32.dll")]
-    private static extern bool SetForegroundWindow(IntPtr hwnd);
 }

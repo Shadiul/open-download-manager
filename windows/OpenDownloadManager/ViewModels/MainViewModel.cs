@@ -61,6 +61,12 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>A browser download waits for the new-download window.</summary>
     public event Action<DownloadItem>? NeedsConfirmation;
 
+    /// <summary>The browser handed over a .torrent file: its offer number, address and name.</summary>
+    public event Action<ulong, string, string>? TorrentOffered;
+
+    /// <summary>Finished torrents the user shares.</summary>
+    public IEnumerable<DownloadItem> Shared => _items.Values.Where(i => i.CanShare && i.Share);
+
     /// <summary>Downloads still waiting from an earlier session, to ask about again.</summary>
     public IEnumerable<DownloadItem> AwaitingConfirmation => _items.Values.Where(i => i.AwaitingConfirmation);
 
@@ -168,6 +174,9 @@ public sealed partial class MainViewModel : ObservableObject
                     CountChecked();
                     break;
                 }
+            case "torrentOffered":
+                TorrentOffered?.Invoke((ulong)(ev["offer"]?.GetValue<long>() ?? 0), ev["url"]?.GetValue<string>() ?? "", ev["name"]?.GetValue<string>() ?? "");
+                break;
             case "queueFinished":
                 QueueFinished?.Invoke(ev["whenDone"]?.GetValue<string>() ?? "nothing");
                 break;
@@ -179,6 +188,15 @@ public sealed partial class MainViewModel : ObservableObject
                 break;
         }
         UpdateStatus();
+    }
+
+    /// <summary>"sharing 2 torrents · ↑ 300 KB/s", or that it is paused.</summary>
+    public static string SharingText(List<DownloadItem> shared)
+    {
+        var what = shared.Count == 1 ? "1 torrent" : $"{shared.Count} torrents";
+        if (Network.IsMetered) return $"sharing paused on a metered connection";
+        var speed = shared.Sum(i => i.UploadSpeed);
+        return $"sharing {what}" + (speed > 0 ? $" · \u2191 {Format.Speed(speed)}" : "");
     }
 
     private bool Matches(DownloadItem item)
@@ -263,6 +281,8 @@ public sealed partial class MainViewModel : ObservableObject
         StatusText = shown + " · " + (active.Count == 0
             ? queued > 0 ? $"{queued} queued" : "nothing running"
             : $"{active.Count} downloading at {Format.Speed(speed)}" + (queued > 0 ? $", {queued} queued" : ""));
+        var shared = Shared.ToList();
+        if (shared.Count > 0) StatusText += $" · {SharingText(shared)}";
         App.Current?.UpdateTrayTooltip(active.Count == 0
             ? AppPaths.AppName
             : $"{AppPaths.AppName}\n{active.Count} downloading · {Format.Speed(speed)}");

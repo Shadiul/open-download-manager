@@ -386,7 +386,6 @@ public sealed class WelcomeWindow : ToolWindow
                 new TextBlock
                 {
                     Text = question,
-                    FontFamily = new FontFamily("Segoe UI Variable Display"),
                     FontSize = 24,
                     FontWeight = FontWeights.SemiBold,
                     LineHeight = 32,
@@ -467,7 +466,6 @@ public sealed class WelcomeWindow : ToolWindow
         var title = new TextBlock
         {
             Text = "Welcome to Open Download Manager",
-            FontFamily = new FontFamily("Segoe UI Variable Display"),
             FontSize = 30,
             FontWeight = FontWeights.SemiBold,
             HorizontalAlignment = HorizontalAlignment.Center,
@@ -871,7 +869,7 @@ public sealed class WelcomeWindow : ToolWindow
             Spacing = 4,
             Children =
             {
-                new TextBlock { Text = "You're ready to go", FontFamily = new FontFamily("Segoe UI Variable Display"), FontSize = 28, FontWeight = FontWeights.SemiBold, Style = ThemedStyles.Text() },
+                new TextBlock { Text = "You're ready to go", FontSize = 28, FontWeight = FontWeights.SemiBold, Style = ThemedStyles.Text() },
                 Text("Here's how it's set up. You can change any of it later in Settings.", secondary: true),
             },
         };

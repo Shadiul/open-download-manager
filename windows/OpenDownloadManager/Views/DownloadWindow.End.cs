@@ -27,6 +27,9 @@ public sealed partial class DownloadWindow
     /// <summary>Where the file name starts in the card: padding, icon, gap. The rows' values line up with it.</summary>
     private const double ValueColumn = 12 + 48 + 16;
 
+    /// <summary>The badge's size: centred on the title and the line under it, 28 + 20 px.</summary>
+    private const double BadgeSize = 32;
+
     private StackPanel _endBody = null!;
     private StackPanel _endRest = null!;
     private Grid _badge = null!;
@@ -44,6 +47,9 @@ public sealed partial class DownloadWindow
     private TextBlock _afterText = null!;
     private ProgressRing _afterRing = null!;
     private Button _afterButton = null!;
+    private Grid _shareRow = null!;
+    private TextBlock _shareText = null!;
+    private Button _shareButton = null!;
     private Button _more = null!, _endPrimary = null!, _endSecondary = null!, _endClose = null!;
     private bool _cardPointer;
     private string? _iconFor;
@@ -53,30 +59,33 @@ public sealed partial class DownloadWindow
 
     private static bool Motion => ViewSettings.Current.Animation != "off" && new Windows.UI.ViewManagement.UISettings().AnimationsEnabled;
 
-    private static readonly FontFamily Display = new("Segoe UI Variable Display");
-
     private UIElement BuildEnd()
     {
-        // ----- the outcome: a 24 px badge, the title and one line under it -----
-        _badgeDisc = new Ellipse { Width = 24, Height = 24 };
+        // ----- the outcome: a badge, the title and one line under it -----
+        _badgeDisc = new Ellipse { Width = BadgeSize, Height = BadgeSize };
         _badgeMark = new Microsoft.UI.Xaml.Shapes.Path
         {
-            StrokeThickness = 2,
+            // As large as the disc, so its points are the disc's.
+            Width = BadgeSize,
+            Height = BadgeSize,
+            StrokeThickness = 2.5,
             StrokeStartLineCap = PenLineCap.Round,
             StrokeEndLineCap = PenLineCap.Round,
             StrokeLineJoin = PenLineJoin.Round,
             Style = ThemedStyles.Get("Path", null, ("Stroke", "TextOnAccentFillColorPrimaryBrush")),
         };
-        _badge = new Grid { Width = 24, Height = 24, VerticalAlignment = VerticalAlignment.Center, Children = { _badgeDisc, _badgeMark } };
-        _endTitle = new TextBlock { FontFamily = Display, FontSize = 20, LineHeight = 28, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        // The letters sit 2 px below the middle of their lines, and the badge is centred on the letters.
+        _badge = new Grid { Width = BadgeSize, Height = BadgeSize, Margin = new Thickness(0, 4, 0, 0), VerticalAlignment = VerticalAlignment.Center, Children = { _badgeDisc, _badgeMark } };
+        _endTitle = new TextBlock { FontSize = DialogText.OutcomeSize, LineHeight = 28, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         _endSub = new TextBlock { Style = TextStyle(false, true), TextWrapping = TextWrapping.Wrap };
         _endHint = new TextBlock { Style = TextStyle(true, true), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
-        var head = new Grid { ColumnSpacing = 10 };
-        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(24) });
+        var head = new Grid { ColumnSpacing = 12 };
+        head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(BadgeSize) });
         head.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         head.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRowSpan(_badge, 2);
         head.Children.Add(_badge);
         Grid.SetColumn(_endTitle, 1);
         head.Children.Add(_endTitle);
@@ -90,7 +99,7 @@ public sealed partial class DownloadWindow
         // ----- the file: icon, name, type and size; double-click opens, drag copies it out -----
         _fileImage = new Image { Width = 48, Height = 48, Stretch = Stretch.Uniform };
         _fileGlyph = new FontIcon { FontSize = 32, Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorSecondaryBrush")) };
-        _fileName = new TextBlock { FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis, Style = TextStyle(false, false) };
+        _fileName = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, Style = TextStyle(false, false) };
         _fileMeta = Text(caption: true, secondary: true);
         var card = new Grid { ColumnSpacing = 16 };
         card.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(48) });
@@ -126,7 +135,7 @@ public sealed partial class DownloadWindow
         rows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ValueColumn) });
         rows.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         _folderButton = AddRow(rows, Text(secondary: true, text: "Folder"), _folderValue, "Copy the folder path", () => _item.SaveDir,
-            () => Shell.ShowInFolder(_item.IsCompleted ? _item.FilePath : null, _item.SaveDir));
+            ShowFolder);
         _sourceButton = AddRow(rows, _sourceLabel, _sourceValue, "Copy the link", () => _item.Url, OpenSource);
         _folderButton.SizeChanged += (_, _) => FitFolder();
 
@@ -135,7 +144,12 @@ public sealed partial class DownloadWindow
         _afterRing = new ProgressRing { IsActive = false, Width = 16, Height = 16, Visibility = Visibility.Collapsed };
         _afterText = new TextBlock { Style = TextStyle(false, true), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
         _afterButton = new Button { Content = "Open folder", VerticalAlignment = VerticalAlignment.Center };
-        _afterButton.Click += (_, _) => { if (_extracted is { Length: > 1 } f) Shell.ShowInFolder(null, f); };
+        _afterButton.Click += (_, _) =>
+        {
+            if (_extracted is not { Length: > 1 } f) return;
+            if (Shell.ShowInFolder(null, f)) Close();
+            else ShowProblem("The extracted folder isn't there any more. It may have been moved or deleted.");
+        };
         _afterRow = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 0, 0, 0), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
         _afterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ValueColumn - 12 - 12) });
         _afterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -146,6 +160,21 @@ public sealed partial class DownloadWindow
         _afterRow.Children.Add(_afterText);
         Grid.SetColumn(_afterButton, 2);
         _afterRow.Children.Add(_afterButton);
+
+        // ----- a finished torrent: whether it is shared, and the switch for that -----
+        var shareIcon = new FontIcon { Glyph = "\uE898", FontSize = 16, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Center, Style = ThemedStyles.Get("FontIcon", null, ("Foreground", "TextFillColorSecondaryBrush")) };
+        _shareText = new TextBlock { FontFamily = CopyFont, Style = TextStyle(false, true), TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center };
+        _shareButton = new Button { FontFamily = CopyFont, VerticalAlignment = VerticalAlignment.Center };
+        _shareButton.Click += async (_, _) => await Ask(new { type = "setSharing", id = _item.Id, on = !_item.Share });
+        _shareRow = new Grid { ColumnSpacing = 12, Padding = new Thickness(12, 0, 0, 0), Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+        _shareRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ValueColumn - 12 - 12) });
+        _shareRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        _shareRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        _shareRow.Children.Add(shareIcon);
+        Grid.SetColumn(_shareText, 1);
+        _shareRow.Children.Add(_shareText);
+        Grid.SetColumn(_shareButton, 2);
+        _shareRow.Children.Add(_shareButton);
 
         // ----- footer: more on the left, the main actions on the right -----
         _more = new Button
@@ -167,7 +196,7 @@ public sealed partial class DownloadWindow
         var actions = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right, Children = { _endPrimary, _endSecondary, _endClose } };
         var footer = new Grid { Margin = new Thickness(0, 20, 0, 0), Children = { _more, actions } };
 
-        _endRest = new StackPanel { Children = { _fileCard, rows, _afterRow } };
+        _endRest = new StackPanel { Children = { _fileCard, rows, _shareRow, _afterRow } };
         _endBody = new StackPanel
         {
             Padding = new Thickness(20, 16, 20, 20),
@@ -256,7 +285,10 @@ public sealed partial class DownloadWindow
             if (speed > 0) parts.Add($"{Format.Speed(speed)} average");
             _endSub.Text = string.Join("  ·  ", parts);
             _endSub.Style = TextStyle(false, true);
-            _endHint.Text = "";
+            // While a torrent is shared this runs every second; what went wrong with a click stays.
+            if (animate) _problem = null;
+            _endHint.Text = _problem ?? "";
+            if (_problem is null) _endHint.Style = TextStyle(true, true);
         }
         else
         {
@@ -273,7 +305,8 @@ public sealed partial class DownloadWindow
 
         // The file card.
         _fileName.Text = i.DisplayName;
-        var type = FileIcons.TypeName(i.FileName) ?? i.Category;
+        var type = i.IsFolder ? i.FileCount == 1 ? "Folder  ·  1 file" : $"Folder  ·  {i.FileCount} files"
+            : FileIcons.TypeName(i.FileName) ?? i.Category;
         _fileMeta.Text = done
             ? (size > 0 ? $"{type}  ·  {Format.Bytes(size)}" : type)
             : i.TotalSize is > 0 ? $"{Format.Bytes(i.Downloaded)} of {Format.Bytes(i.TotalSize.Value)}" : type;
@@ -287,9 +320,10 @@ public sealed partial class DownloadWindow
         // The rows.
         FitFolder();
         ToolTipService.SetToolTip(_folderButton, $"Show in folder\n{(done ? i.FilePath : i.SaveDir) ?? i.SaveDir}");
-        _sourceValue.Text = i.Url;
+        _sourceValue.Text = Torrents.IsMagnet(i.Url) ? "Magnet link" : i.Url;
         ToolTipService.SetToolTip(_sourceButton, string.IsNullOrEmpty(i.PageUrl) ? i.Url : $"Open the page\n{i.PageUrl}\n\nLink: {i.Url}");
         UpdateAfter();
+        ShowSharing();
 
         // The buttons.
         _endPrimary.Content = done ? "Open" : i.LinkExpired && !string.IsNullOrEmpty(i.PageUrl) ? "Open page" : "Retry";
@@ -303,7 +337,7 @@ public sealed partial class DownloadWindow
         // The badge springs in while its mark draws, then the rest rises into place.
         var visual = ElementCompositionPreview.GetElementVisual(_badge);
         var compositor = visual.Compositor;
-        visual.CenterPoint = new System.Numerics.Vector3(12, 12, 0);
+        visual.CenterPoint = new System.Numerics.Vector3((float)BadgeSize / 2, (float)BadgeSize / 2, 0);
         var grow = compositor.CreateSpringVector3Animation();
         grow.InitialValue = new System.Numerics.Vector3(0.4f, 0.4f, 1);
         grow.FinalValue = new System.Numerics.Vector3(1, 1, 1);
@@ -341,7 +375,9 @@ public sealed partial class DownloadWindow
         rise.DelayBehavior = fade.DelayBehavior;
         rise.Duration = fade.Duration;
         rest.StartAnimation("Opacity", fade);
-        rest.StartAnimation("Offset", rise);
+        // Translation adds to the place the layout gives; Offset would replace it and end on top of the title.
+        ElementCompositionPreview.SetIsTranslationEnabled(_endRest, true);
+        rest.StartAnimation("Translation", rise);
     }
 
     /// <summary>A green disc with a check when done, a red one with a cross when failed.</summary>
@@ -357,11 +393,12 @@ public sealed partial class DownloadWindow
             for (var k = 1; k < points.Length; k++) f.Segments.Add(new LineSegment { Point = points[k] });
             return f;
         }
-        if (done) figures.Add(Line(new(7, 12.4), new(10.3, 15.6), new(17, 8.8)));
+        // The drawn mark is centred on the disc: its outermost points are equally far from the middle (16, 16).
+        if (done) figures.Add(Line(new(9.5, 16.3), new(13.8, 20.5), new(22.5, 11.5)));
         else
         {
-            figures.Add(Line(new(8.5, 8.5), new(15.5, 15.5)));
-            figures.Add(Line(new(15.5, 8.5), new(8.5, 15.5)));
+            figures.Add(Line(new(11.2, 11.2), new(20.8, 20.8)));
+            figures.Add(Line(new(20.8, 11.2), new(11.2, 20.8)));
         }
         _badgeMark.Data = new PathGeometry { Figures = figures };
     }
@@ -372,7 +409,7 @@ public sealed partial class DownloadWindow
         if (key == _iconFor) return;
         _iconFor = key;
         // Twice the size, so it stays sharp at 150% and 200%.
-        var icon = await FileIcons.ForAsync(_item.FileName, _item.IsCompleted ? _item.FilePath : null, 96);
+        var icon = await FileIcons.ForAsync(_item.FileName, _item.IsCompleted ? _item.FilePath : null, 96, _item.IsFolder);
         if (_iconFor != key) return;
         _fileImage.Source = icon;
         _fileGlyph.Visibility = icon is null ? Visibility.Visible : Visibility.Collapsed;
@@ -384,28 +421,7 @@ public sealed partial class DownloadWindow
         if (_folderValue is null) return;
         var path = _item.SaveDir ?? "";
         var width = _folderButton.ActualWidth - _folderButton.Padding.Left - _folderButton.Padding.Right;
-        _folderValue.Text = width > 0 ? MiddleTrim(path, width) : path;
-    }
-
-    private string MiddleTrim(string path, double width)
-    {
-        var probe = new TextBlock { Style = _folderValue.Style, FontSize = _folderValue.FontSize };
-        bool Fits(string s)
-        {
-            probe.Text = s;
-            probe.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            return probe.DesiredSize.Width <= width;
-        }
-        if (Fits(path)) return path;
-        var parts = path.TrimEnd('\\').Split('\\');
-        if (parts.Length < 2) return path;
-        var last = parts[^1];
-        for (var keep = parts.Length - 2; keep >= 1; keep--)
-        {
-            var s = string.Join('\\', parts[..keep]) + "\\…\\" + last;
-            if (Fits(s)) return s;
-        }
-        return "…\\" + last;
+        _folderValue.Text = width > 0 ? DialogText.Shorten(path, width, _folderValue) : path;
     }
 
     private void OnExtractChanged(string archive, string? folder, bool ok)
@@ -417,6 +433,21 @@ public sealed partial class DownloadWindow
             UpdateAfter();
             FitHeight();
         });
+    }
+
+    private void ShowSharing()
+    {
+        var i = _item;
+        _shareRow.Visibility = i.CanShare ? Visibility.Visible : Visibility.Collapsed;
+        if (!i.CanShare) return;
+        _shareText.Text = i.Share
+            ? i.Sharing
+                ? i.Connections == 0 ? $"Sharing  ·  {Format.Bytes(i.Uploaded)} uploaded"
+                    : $"Sharing with {i.PeersText}" + (i.UploadSpeed > 0 ? $"  ·  {i.UploadText}" : $"  ·  {Format.Bytes(i.Uploaded)} uploaded")
+                : i.StateText == "Sharing" ? "Starting to share\u2026" : "Paused on a metered connection"
+            : i.Error ?? (i.Uploaded > 0 ? $"Not shared  ·  {Format.Bytes(i.Uploaded)} uploaded" : "Not shared");
+        ToolTipService.SetToolTip(_shareText, _shareText.Text);
+        if (_shareButton.Content as string != i.ShareText) _shareButton.Content = i.ShareText;
     }
 
     private void UpdateAfter()
@@ -450,21 +481,74 @@ public sealed partial class DownloadWindow
 
     private void SecondaryAction()
     {
-        if (_item.IsCompleted) Shell.ShowInFolder(_item.FilePath, _item.SaveDir);
+        if (_item.IsCompleted) ShowFolder();
         else _ = TogglePause();
     }
 
+    // Once the download is complete, an action that worked closes the window; one that didn't says why
+    // and leaves it open. Copying leaves it open too: nothing else shows that it happened.
+
     private void OpenFile()
     {
-        if (_item.FilePath is { } p) Shell.Open(p);
-        Close();
+        if (_item.FilePath is not { } path || !Shell.Exists(path)) ShowProblem(FileGone);
+        else CloseAfter(Shell.Open(path));
+    }
+
+    private const string FileGone = "The file isn't there any more. It may have been moved or deleted.";
+
+    private void ShowFolder()
+    {
+        var opened = Shell.ShowInFolder(_item.IsCompleted ? _item.FilePath : null, _item.SaveDir);
+        if (!_item.IsCompleted) return;
+        if (!opened) ShowProblem("The folder isn't there any more. It may have been moved or deleted.");
+        else if (!Shell.Exists(_item.FilePath)) ShowProblem(FileGone);
+        else Close();
     }
 
     private void OpenSource()
     {
         // The page the link came from; without one, opening the link would only download it again.
-        if (!string.IsNullOrEmpty(_item.PageUrl)) Shell.Open(_item.PageUrl);
-        else Copy(_item.Url);
+        if (string.IsNullOrEmpty(_item.PageUrl)) Copy(_item.Url);
+        else if (_item.IsCompleted) CloseAfter(Shell.Open(_item.PageUrl));
+        else Shell.Open(_item.PageUrl);
+    }
+
+    private void OpenWith()
+    {
+        try
+        {
+            Process.Start(new ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL {_item.FilePath}"));
+            Close();
+        }
+        catch (Exception e) { ShowProblem(e.Message); }
+    }
+
+    /// <summary>Calls the engine; a refusal shows in the window. True when it did as asked.</summary>
+    private async Task<bool> Ask(object request)
+    {
+        var reply = await _core.CallAsync(request);
+        if (reply["ok"]?.GetValue<bool>() != false) return true;
+        ShowProblem(reply["error"]?.GetValue<string>() ?? "That didn't work.");
+        return false;
+    }
+
+    /// <summary><paramref name="problem"/> is what <see cref="Shell.Open"/> returned.</summary>
+    private void CloseAfter(string? problem)
+    {
+        if (problem is null) Close();
+        else if (problem.Length > 0) ShowProblem(problem);
+    }
+
+    /// <summary>What a click ran into, shown until the download changes state.</summary>
+    private string? _problem;
+
+    private void ShowProblem(string text)
+    {
+        _problem = text;
+        _endHint.Text = text;
+        _endHint.Style = ThemedStyles.Get("TextBlock", "CaptionTextBlockStyle", ("Foreground", "SystemFillColorCriticalBrush"));
+        _endHint.Visibility = Visibility.Visible;
+        FitHeight();
     }
 
     private static void Copy(string text)
@@ -477,7 +561,7 @@ public sealed partial class DownloadWindow
 
     private async void OnCardDragStarting(UIElement sender, DragStartingEventArgs args)
     {
-        if (!_item.IsCompleted || _item.FilePath is not { } path || !System.IO.File.Exists(path))
+        if (!_item.IsCompleted || _item.FilePath is not { } path || !Shell.Exists(path))
         {
             args.Cancel = true;
             return;
@@ -485,7 +569,9 @@ public sealed partial class DownloadWindow
         var deferral = args.GetDeferral();
         try
         {
-            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
+            Windows.Storage.IStorageItem file = _item.IsFolder
+                ? await Windows.Storage.StorageFolder.GetFolderFromPathAsync(path)
+                : await Windows.Storage.StorageFile.GetFileFromPathAsync(path);
             args.Data.SetStorageItems([file]);
             args.Data.RequestedOperation = DataPackageOperation.Copy;
             args.AllowedOperations = DataPackageOperation.Copy;
@@ -514,12 +600,12 @@ public sealed partial class DownloadWindow
         }
         if (i.IsCompleted)
         {
-            var exists = i.FilePath is { } p && System.IO.File.Exists(p);
-            Item("Open with…", "", () => Process.Start(new ProcessStartInfo("rundll32.exe", $"shell32.dll,OpenAs_RunDLL {i.FilePath}"))).IsEnabled = exists;
+            var exists = Shell.Exists(i.FilePath);
+            Item("Open with…", "", OpenWith).IsEnabled = exists && !i.IsFolder;
             Item("Copy file path", "", () => Copy(i.FilePath ?? ""), "Ctrl+C");
             Item("Copy download link", "", () => Copy(i.Url));
             menu.Items.Add(new MenuFlyoutSeparator());
-            Item("Download again", "", async () => await _core.CallAsync(new { type = "redownload", id = i.Id }));
+            Item("Download again", "", async () => await Ask(new { type = "redownload", id = i.Id })).IsEnabled = i.CanRedownload; // the window goes back to showing progress
             Item("Delete file…", "", async () => await DeleteFile()).IsEnabled = exists;
         }
         else
@@ -540,8 +626,9 @@ public sealed partial class DownloadWindow
     {
         var dialog = new ContentDialog
         {
-            Title = "Delete the file?",
-            Content = $"\"{_item.DisplayName}\" will be deleted from your computer, not only removed from the list.",
+            Title = _item.IsFolder ? "Delete the files?" : "Delete the file?",
+            Content = $"\"{_item.DisplayName}\" will be deleted from your computer, not only removed from the list."
+                + (_item.Share ? " Sharing stops too." : ""),
             PrimaryButtonText = "Delete",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
@@ -549,8 +636,7 @@ public sealed partial class DownloadWindow
             RequestedTheme = ((FrameworkElement)Content).ActualTheme,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await _core.CallAsync(new { type = "remove", id = _item.Id, deleteFile = true });
-        Close();
+        if (await Ask(new { type = "remove", id = _item.Id, deleteFile = true })) Close();
     }
 
     /// <summary>Esc closes; Enter does the main action when focus isn't on a button; Ctrl+C copies the file's path.</summary>

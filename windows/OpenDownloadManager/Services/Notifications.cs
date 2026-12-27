@@ -55,6 +55,16 @@ public static class Notifications
     /// <summary>Offers a copied link: a file to download, or a video to pick a quality for.</summary>
     public static void ClipboardOffer(string url, bool video)
     {
+        if (Models.Torrents.IsLink(url))
+        {
+            var name = Models.Torrents.NameIn(url);
+            Show(new AppNotificationBuilder()
+                .AddArgument("action", "torrent").AddArgument("url", url)
+                .AddText("Download this torrent?")
+                .AddText(name.Length > 0 ? name : url)
+                .AddButton(new AppNotificationButton("Choose files").AddArgument("action", "torrent").AddArgument("url", url)));
+            return;
+        }
         Show(new AppNotificationBuilder()
             .AddArgument("action", video ? "pick" : "add").AddArgument("url", url)
             .AddText(video ? "Download this video?" : "Download this file?")

@@ -46,10 +46,10 @@ public static class AfterDownload
     public static void OnFileFinished(DownloadItem item, AppSettings settings)
     {
         var path = item.FilePath;
-        if (string.IsNullOrEmpty(path) || !File.Exists(path)) return;
+        if (!Shell.Exists(path)) return;
         if (settings.AfterExtract && IsArchive(path))
         {
-            var delete = settings.AfterExtractDelete;
+            var delete = settings.AfterExtractDelete && !item.Share; // others still get pieces of a shared one
             _ = Task.Run(() => Extract(path, delete));
             return;
         }

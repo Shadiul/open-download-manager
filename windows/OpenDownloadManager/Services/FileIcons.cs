@@ -14,8 +14,9 @@ public static class FileIcons
     private static readonly Dictionary<string, Task<ImageSource?>> TypeIcons = new(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>A thumbnail of the finished file, or its type's icon.</summary>
-    public static async Task<ImageSource?> ForAsync(string fileName, string? finishedPath, uint size = 48)
+    public static async Task<ImageSource?> ForAsync(string fileName, string? finishedPath, uint size = 48, bool folder = false)
     {
+        if (folder) return await FolderIcon();
         if (!string.IsNullOrEmpty(finishedPath) && File.Exists(finishedPath))
         {
             // Programs carry their own icon; the thumbnail service often gives only the generic one.
@@ -26,6 +27,16 @@ public static class FileIcons
             if (thumb is not null) return thumb;
         }
         return await TypeIconAsync(Path.GetExtension(fileName), size);
+    }
+
+    /// <summary>Explorer's folder icon.</summary>
+    public static Task<ImageSource?> FolderIcon()
+    {
+        lock (TypeIcons)
+        {
+            if (!TypeIcons.TryGetValue("folder", out var task)) TypeIcons["folder"] = task = FromPngAsync(ShellIconPng("folder", ofFile: false, folder: true));
+            return task;
+        }
     }
 
     public static Task<ImageSource?> TypeIconAsync(string extension, uint size = 48)
@@ -56,12 +67,27 @@ public static class FileIcons
             var image = new BitmapImage();
             using var stream = new MemoryStream(png).AsRandomAccessStream();
             await image.SetSourceAsync(stream);
+            Edges.AddOrUpdate(image, EdgeOf(png));
             return image;
         }
         catch
         {
             return null;
         }
+    }
+
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<ImageSource, object> Edges = [];
+
+    /// <summary>How much of an icon's width is empty on its left, 0 to 1.</summary>
+    public static double LeftEdge(ImageSource icon) => Edges.TryGetValue(icon, out var edge) ? (double)edge : 0;
+
+    private static object EdgeOf(byte[] png)
+    {
+        using var bitmap = new System.Drawing.Bitmap(new MemoryStream(png));
+        for (var x = 0; x < bitmap.Width; x++)
+            for (var y = 0; y < bitmap.Height; y++)
+                if (bitmap.GetPixel(x, y).A > 96) return (double)x / bitmap.Width;
+        return 0.0;
     }
 
     /// <summary>The type's name as Explorer shows it ("Application", "PDF Document"), or null.</summary>
@@ -76,12 +102,12 @@ public static class FileIcons
     }
 
     /// <summary>A type's icon (<paramref name="ofFile"/> false: pass an extension) or a file's own.</summary>
-    private static byte[]? ShellIconPng(string extOrPath, bool ofFile)
+    private static byte[]? ShellIconPng(string extOrPath, bool ofFile, bool folder = false)
     {
         const uint SHGFI_ICON = 0x100, SHGFI_LARGEICON = 0x0, SHGFI_USEFILEATTRIBUTES = 0x10;
-        const uint FILE_ATTRIBUTE_NORMAL = 0x80;
+        const uint FILE_ATTRIBUTE_NORMAL = 0x80, FILE_ATTRIBUTE_DIRECTORY = 0x10;
         var info = new SHFILEINFO();
-        var ok = SHGetFileInfo(ofFile ? extOrPath : "file" + extOrPath, FILE_ATTRIBUTE_NORMAL, ref info, (uint)System.Runtime.InteropServices.Marshal.SizeOf<SHFILEINFO>(),
+        var ok = SHGetFileInfo(ofFile ? extOrPath : "file" + extOrPath, folder ? FILE_ATTRIBUTE_DIRECTORY : FILE_ATTRIBUTE_NORMAL, ref info, (uint)System.Runtime.InteropServices.Marshal.SizeOf<SHFILEINFO>(),
             SHGFI_ICON | SHGFI_LARGEICON | (ofFile ? 0 : SHGFI_USEFILEATTRIBUTES));
         if (ok == IntPtr.Zero || info.hIcon == IntPtr.Zero) return null;
         try
