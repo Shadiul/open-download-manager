@@ -181,7 +181,7 @@ public sealed partial class DownloadItem : ObservableObject
 
     /// <summary>How far across the row the fill reaches (only X is used).</summary>
     public System.Numerics.Vector3 FillScale => new(
-        (float)(IsCompleted || State == "finishing" ? 1 : BarVisible ? (TotalSize is > 0 ? Math.Max(0.004, Progress / 100) : 1) : IsFailed && Downloaded > 0 && TotalSize is > 0 ? Progress / 100 : 0), 1, 1);
+        (float)(IsCompleted || State == "finishing" ? 1 : BarVisible ? (TotalSize is > 0 ? Progress / 100 : 1) : IsFailed && Downloaded > 0 && TotalSize is > 0 ? Progress / 100 : 0), 1, 1);
 
     /// <summary>Faint without a known size; fades out once done.</summary>
     public double FillOpacity => IsCompleted ? 0 : BarVisible ? (TotalSize is > 0 ? 1 : 0.55) : IsFailed ? 1 : 0;
@@ -240,6 +240,7 @@ public sealed partial class DownloadItem : ObservableObject
     /// <summary>Red for failed, green for done, the accent while downloading, grey otherwise.</summary>
     public Brush? StatusBrush => State switch
     {
+        "failed" when Downloaded > 0 && Views.RowFill.PlainStateText => ThemeColors.Brush(() => ThemeColors.Text, "text"),
         "failed" => ThemeColors.Brush(() => ThemeColors.Critical, "critical"),
         "completed" when !Share && SharingState is not null => ThemeColors.Brush(() => ThemeColors.Caution, "caution"),
         "completed" => ThemeColors.Brush(() => ThemeColors.Success, "success"),

@@ -90,6 +90,7 @@ public static class ThemeColors
     public static Color Critical => IsDark ? Color.FromArgb(255, 0xFF, 0x99, 0xA4) : Color.FromArgb(255, 0xC4, 0x2B, 0x1C);
     public static Color Success => IsDark ? Color.FromArgb(255, 0x6C, 0xCB, 0x5F) : Color.FromArgb(255, 0x0F, 0x7B, 0x0F);
     public static Color Caution => IsDark ? Color.FromArgb(255, 0xFC, 0xE1, 0x00) : Color.FromArgb(255, 0x9D, 0x5D, 0x00);
+    public static Color Text => IsDark ? Color.FromArgb(255, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0xE4, 0x00, 0x00, 0x00);
     public static Color SecondaryText => IsDark ? Color.FromArgb(0xC5, 0xFF, 0xFF, 0xFF) : Color.FromArgb(0x9E, 0x00, 0x00, 0x00);
 
     /// <summary>A shared brush of a colour above, optionally faded to <paramref name="alpha"/>.</summary>

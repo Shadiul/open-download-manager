@@ -46,6 +46,7 @@ public sealed partial class ProgressCell : Grid
     private readonly TextBlock _barText = Cell();
     private readonly Grid _bar = new() { HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly Border _barFill = new() { HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly Border _barEdge = new() { Width = RowFill.Edge, HorizontalAlignment = HorizontalAlignment.Right, Visibility = Visibility.Collapsed };
     private readonly Border _barGlint = new() { Width = 24, HorizontalAlignment = HorizontalAlignment.Left, Visibility = Visibility.Collapsed };
 
     private DownloadItem? _item;
@@ -67,7 +68,7 @@ public sealed partial class ProgressCell : Grid
         _ringRow.Children.Add(_ringLabel);
 
         _barText.HorizontalAlignment = HorizontalAlignment.Left;
-        _barFill.Child = new Grid { Children = { _barGlint } };
+        _barFill.Child = new Grid { Children = { _barGlint, _barEdge } };
         _bar.Children.Add(_barFill);
         _barStack.Children.Add(_barText);
         _barStack.Children.Add(_bar);
@@ -206,7 +207,7 @@ public sealed partial class ProgressCell : Grid
         return item.IsActive ? null : 0;
     }
 
-    private static byte Lit(byte channel) => (byte)(channel + (255 - channel) * 0.55);
+    private static byte Lit(byte channel) => (byte)(channel + (255 - channel) * 0.3);
 
     private void PaintRing(DownloadItem item, string look)
     {
@@ -221,7 +222,8 @@ public sealed partial class ProgressCell : Grid
         _track.StrokeThickness = _arc.StrokeThickness = thickness;
         _track.Stroke = new SolidColorBrush(Alpha(Ink, ThemeColors.IsDark ? 0.18 : 0.13));
         var strong = Alpha(color, 0.45 + 0.55 * k);
-        // The look on a ring: acrylic catches the light at the top left, stripes cut it into segments, dots into dots.
+        // The look on a ring: acrylic catches a little light at the top left (never weaker anywhere, or the arc
+        // would seem to end there), stripes cut it into segments, dots into dots.
         _arc.Stroke = look == RowFill.Acrylic
             ? new LinearGradientBrush
             {
@@ -229,9 +231,8 @@ public sealed partial class ProgressCell : Grid
                 EndPoint = new Windows.Foundation.Point(1, 1),
                 GradientStops =
                 {
-                    new GradientStop { Color = Color.FromArgb(strong.A, Lit(color.R), Lit(color.G), Lit(color.B)), Offset = 0.1 },
-                    new GradientStop { Color = strong, Offset = 0.55 },
-                    new GradientStop { Color = Alpha(color, 0.35 + 0.3 * k), Offset = 1 },
+                    new GradientStop { Color = Color.FromArgb(strong.A, Lit(color.R), Lit(color.G), Lit(color.B)), Offset = 0 },
+                    new GradientStop { Color = strong, Offset = 0.5 },
                 },
             }
             : new SolidColorBrush(strong);
@@ -244,7 +245,8 @@ public sealed partial class ProgressCell : Grid
                 _ => null,
             };
             shape.StrokeDashCap = look == "stripes" ? PenLineCap.Flat : PenLineCap.Round;
-            shape.StrokeStartLineCap = shape.StrokeEndLineCap = look == "stripes" ? PenLineCap.Flat : PenLineCap.Round;
+            // Round ends would reach past the progress.
+            shape.StrokeStartLineCap = shape.StrokeEndLineCap = look == "dots" ? PenLineCap.Round : PenLineCap.Flat;
         }
         _ringText.Text = "";
         _ringGlyph.Visibility = Visibility.Collapsed;
@@ -307,7 +309,11 @@ public sealed partial class ProgressCell : Grid
         _barText.FontSize = hasBar ? 12 : 14;
         _bar.Visibility = hasBar ? Visibility.Visible : Visibility.Collapsed;
         _bar.Height = height;
-        _bar.CornerRadius = _barFill.CornerRadius = new CornerRadius(height / 2);
+        _bar.CornerRadius = new CornerRadius(height / 2);
+        // Square at the front, so it ends exactly at the progress; dots and the segment of an unknown size are round at both ends.
+        _barFill.CornerRadius = fraction is null || look == "dots" ? new CornerRadius(height / 2) : new CornerRadius(height / 2, 0, 0, height / 2);
+        _barEdge.Visibility = look == RowFill.Acrylic && fraction is > 0 and < 1 ? Visibility.Visible : Visibility.Collapsed;
+        _barEdge.Background = new SolidColorBrush(RowFill.LineEdge(color));
         var scale = XamlRoot?.RasterizationScale ?? 1;
         _bar.Background = new SolidColorBrush(Alpha(Ink, ThemeColors.IsDark ? 0.10 : 0.06));
         _barFill.Background = RowFill.LineBrush(look, color, k, (int)height, scale);
@@ -323,7 +329,7 @@ public sealed partial class ProgressCell : Grid
         }
         else
         {
-            _barFill.Width = Math.Max(height, width * fraction.Value);
+            _barFill.Width = look == "dots" ? Math.Max(height, width * fraction.Value) : Math.Round(width * fraction.Value * scale) / scale;
             if (item.State == "downloading" && item.TotalSize is > 0) StartGlint((float)width);
             else StopMotion();
         }
@@ -369,7 +375,7 @@ public sealed partial class ProgressCell : Grid
         if (!Motion) { StopMotion(); return; }
         if (_spinning == "glint" + Lively && Math.Abs(_spinWidth - width) < 1) return;
         StopMotion();
-        var white = Color.FromArgb(150, 255, 255, 255);
+        var white = Spec.Look == "dots" ? Color.FromArgb(150, 255, 255, 255) : RowFill.Glint(0.59);
         _barGlint.Background = new LinearGradientBrush
         {
             StartPoint = new Windows.Foundation.Point(0, 0.5),

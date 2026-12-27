@@ -111,7 +111,7 @@ public sealed partial class SettingsPage : UserControl
     [
         ("dots", "Dot matrix", "Lit dots, like an LED panel."),
         ("solid", "Solid", "One flat colour."),
-        (RowFill.Acrylic, "Acrylic", "Frosted, see-through colour with a fine grain and a soft end."),
+        (RowFill.Acrylic, "Acrylic", "Frosted, see-through colour with a fine grain and a clear front edge."),
         ("stripes", "Stripes", "Diagonal stripes, or a ring in segments."),
     ];
 

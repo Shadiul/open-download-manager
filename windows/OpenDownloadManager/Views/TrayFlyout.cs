@@ -714,6 +714,10 @@ public sealed class TrayFlyout : Window
 
     // ----- building blocks -----
 
+    private static Brush StateText(DownloadItem item, Func<Windows.UI.Color> color, string name) => item.Downloaded > 0 && RowFill.PlainStateText
+        ? ThemeColors.Brush(() => ThemeColors.Text, "text")
+        : ThemeColors.Brush(color, name);
+
     /// <summary>The structure RowFill draws into: a track and the lit part with its two sweep layers.</summary>
     private static Grid FillGrid(double height, double radius) => new()
     {
@@ -892,12 +896,12 @@ public sealed class TrayFlyout : Window
                         break;
                     case "paused" when item.AwaitingConfirmation:
                         lead = "Waiting for you";
-                        leadBrush = ThemeColors.Brush(() => ThemeColors.Caution, "caution");
+                        leadBrush = StateText(item, () => ThemeColors.Caution, "caution");
                         rest = item.SizeText;
                         break;
                     case "paused":
                         lead = item.BarText;
-                        leadBrush = ThemeColors.Brush(() => ThemeColors.Caution, "caution");
+                        leadBrush = StateText(item, () => ThemeColors.Caution, "caution");
                         rest = item.SizeText;
                         break;
                     case "queued":
@@ -905,7 +909,7 @@ public sealed class TrayFlyout : Window
                         break;
                     case "failed":
                         lead = item.LinkExpired ? "Link expired" : "Failed";
-                        leadBrush = ThemeColors.Brush(() => ThemeColors.Critical, "critical");
+                        leadBrush = StateText(item, () => ThemeColors.Critical, "critical");
                         rest = item.LinkExpired ? item.SizeText : item.Error ?? item.SizeText;
                         break;
                     default:
